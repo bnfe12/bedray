@@ -550,7 +550,7 @@ final class Panels {
                 g.setFont(UI);
                 String[] paragraphs = {"No frame from the game yet.",
                     "1. Save this graph into a folder shader pack: <minecraft>/shaderpacks/<name>/shaders/bedray/mosaic.json",
-                    "2. Start Minecraft with Bedray and -Dbedray.customrt=<name>",
+                    "2. Select the pack in Bedray Settings > Bedray Shader Packs.",
                     "3. The game sends the real render here a few times per second, before and after your shader.",
                     "Game: " + model.gameStatus};
                 FontMetrics fm = g.getFontMetrics();
@@ -658,7 +658,7 @@ final class Panels {
                 + "Game: " + model.gameStatus + "\n"
                 + "Live save: " + (model.live ? "on - every valid change is saved, the game reloads it within 0.5 s" : "off (Ctrl+S saves)") + "\n"
                 + "Slang compiler: " + settings.slangCompiler + "\n\n"
-                + "Start Minecraft with Bedray and -Dbedray.customrt=<pack folder name>. Graphs without ray nodes run with every "
+                + "Select the pack in Bedray Settings > Bedray Shader Packs. Graphs without ray nodes run with the "
                 + "renderer (raster, voxel, hardware RT); ray nodes need hardware RT.";
             if (!t.equals(text.getText())) text.setText(t);
         }

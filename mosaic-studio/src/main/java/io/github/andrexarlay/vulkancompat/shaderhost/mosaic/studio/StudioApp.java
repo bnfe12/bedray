@@ -899,7 +899,7 @@ final class StudioApp {
             Path prism = findPrism();
             String suggestion = prism == null ? "" : "\"" + prism + "\" --launch \"<instance name>\"";
             cmd = JOptionPane.showInputDialog(main, "<html>Command that starts Minecraft with Bedray.<br>"
-                + "The instance needs the JVM argument <b>-Dbedray.customrt=&lt;pack folder&gt;</b> for this graph's pack.<br>"
+                + "Select this graph's pack in <b>Bedray Shader Packs</b> after the game opens.<br>"
                 + (prism != null ? "Prism Launcher found: replace &lt;instance name&gt;." : "Prism Launcher was not found; any launcher command works.")
                 + "</html>", suggestion);
             if (cmd == null || cmd.isBlank()) return;

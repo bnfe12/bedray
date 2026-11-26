@@ -654,8 +654,8 @@ final class SettingsWindow extends Dock.StudioWindow {
         f.row("Start command", cmd);
         java.nio.file.Path prism = StudioApp.findPrism();
         f.wide(wrapped("Run game starts this command. Example with Prism Launcher: \"" + (prism == null ? "...\\prismlauncher.exe" : prism)
-            + "\" --launch \"MyInstance\". Give that instance the JVM argument -Dbedray.customrt=&lt;pack folder name&gt; so it loads this "
-            + "graph's pack; Live save then shows every change in the game within half a second. Enter saves the command.", MUTED, 440));
+            + "\" --launch \"MyInstance\". Select this graph's pack in Bedray Shader Packs. Live save sends graph changes to the game. "
+            + "Enter saves the command.", MUTED, 440));
         f.wide(button("Run game now", null, app::runGame));
     }
 
