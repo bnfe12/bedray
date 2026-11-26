@@ -372,10 +372,13 @@ public final class IrisRenderBridge {
             teardownForward();
         }
         if (forwardExecutor == null) {
-            VkDevice device = resolveDevice(cmd);
+            VulkanDevice ownerDevice = VulkanCapabilityChecker.getVulkanDevice();
             IrisPackSettings settings = host.activeSettings();
-            if (device != null && settings != null) {
-                forwardExecutor = new IrisForwardExecutor(device, new RtMemory(device), settings);
+            if (ownerDevice != null && settings != null && cmd.getDevice().address() == ownerDevice.vkDevice().address()) {
+                VkDevice device = ownerDevice.vkDevice();
+                var encoder = ownerDevice.createCommandEncoder();
+                forwardExecutor = new IrisForwardExecutor(device, new RtMemory(device), settings,
+                    action -> encoder.queueForDestroy(action::run));
                 LOGGER.info("[IrisRenderBridge] Initialized IrisForwardExecutor on VkDevice for pack '{}'", packName);
             } else {
                 forwardExecutor = IrisForwardExecutor.createForTesting();

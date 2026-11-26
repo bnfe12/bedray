@@ -63,6 +63,7 @@ import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
 import java.util.TreeSet;
+import java.util.function.Consumer;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
@@ -157,10 +158,13 @@ public final class IrisForwardExecutor implements AutoCloseable {
     private final Map<Integer, String> customNames = new LinkedHashMap<>();
     private final Map<Integer, RtMemory.Img> customImages = new LinkedHashMap<>();
 
-    public IrisForwardExecutor(VkDevice device, RtMemory memory, IrisPackSettings settings) {
+    private final Consumer<Runnable> destroyAfterSubmit;
+
+    public IrisForwardExecutor(VkDevice device, RtMemory memory, IrisPackSettings settings, Consumer<Runnable> destroyAfterSubmit) {
         this.device = Objects.requireNonNull(device, "device");
         this.memory = Objects.requireNonNull(memory, "memory");
         this.settings = Objects.requireNonNull(settings, "settings");
+        this.destroyAfterSubmit = Objects.requireNonNull(destroyAfterSubmit, "destroyAfterSubmit");
         this.targets = IrisTargets.create(settings);
         this.expressions = new IrisExpressionUniforms(settings);
         for (int i = 0; i < FRAME_SLOTS; i++) {
@@ -173,6 +177,7 @@ public final class IrisForwardExecutor implements AutoCloseable {
         this.device = null;
         this.memory = null;
         this.settings = null;
+        this.destroyAfterSubmit = null;
         for (int i = 0; i < FRAME_SLOTS; i++) {
             meshBufRing.add(new ArrayList<>());
         }
@@ -861,6 +866,7 @@ public final class IrisForwardExecutor implements AutoCloseable {
 
     private void uploadPixels(VkCommandBuffer cmd, MemoryStack stack, RtMemory.Img img, byte[] rgba, int w, int h) {
         RtMemory.Buf staging = memory.createBuffer("iris_tex_staging", rgba.length, VK10.VK_BUFFER_USAGE_TRANSFER_SRC_BIT, true);
+        destroyAfterSubmit.accept(() -> memory.destroy(staging));
         MemoryUtil.memByteBuffer(staging.mapped, rgba.length).put(rgba);
         VkBarriers.transition(cmd, img.image, VK10.VK_IMAGE_ASPECT_COLOR_BIT,
             VK10.VK_IMAGE_LAYOUT_UNDEFINED, VK10.VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL);
@@ -871,7 +877,6 @@ public final class IrisForwardExecutor implements AutoCloseable {
         VkBarriers.transition(cmd, img.image, VK10.VK_IMAGE_ASPECT_COLOR_BIT,
             VK10.VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, VK10.VK_IMAGE_LAYOUT_GENERAL);
         VkBarriers.fullMemoryBarrier(cmd);
-        memory.destroy(staging);
     }
 
     private void setViewport(MemoryStack stack, VkCommandBuffer cmd, int w, int h) {
