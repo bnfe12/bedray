@@ -148,6 +148,12 @@ final class SodiumEssentialPage {
             .setBinding(VulkanSodiumConfig::applyShaderHostFromUi, ShaderHostConfig::persisted)
             .setImpact(OptionImpact.HIGH).setStorageHandler(st);
         rt.addOption(track("shader_host", shaderHost));
+        var packs = builder.createExternalButtonOption(id("bedray_shader_packs_open"));
+        packs.setName(Component.translatable("bedray.packs.title"))
+            .setTooltip(Component.translatable("bedray.packs.tooltip"))
+            .setScreenConsumer(screen -> net.minecraft.client.Minecraft.getInstance().gui.setScreen(
+                new io.github.andrexarlay.vulkancompat.shaderhost.customrt.BedrayShaderPacksScreen(screen, gameDir)));
+        rt.addOption(packs);
         EnumOptionBuilder<GiExecutionStatusRow> giStatus = builder.createEnumOption(id("gi_execution_status"), GiExecutionStatusRow.class);
         giStatus.setName(nameOf("gi_execution_status")).setTooltip(v -> Component.empty()
             .append(tipOf("gi_execution_status")).append("\n")

@@ -14,12 +14,11 @@ import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
 public abstract class MixinVulkanDeviceFrameGen {
     @Inject(method = "close", at = @At("HEAD"))
     private void vkb$shutdownStreamline(CallbackInfo ci) {
-        io.github.andrexarlay.vulkancompat.rtx.WorldTargetManager.retireNeuralRenderingForDevice(
-            (com.mojang.renderpearl.backend.vulkan.VulkanDevice) (Object) this);
-        io.github.andrexarlay.vulkancompat.shaderhost.iris.IrisRenderBridge.onDeviceClose(
-            (com.mojang.renderpearl.backend.vulkan.VulkanDevice)(Object)this);
-        io.github.andrexarlay.vulkancompat.compute.ComputeRenderBridge.onDeviceClose(
-            (com.mojang.renderpearl.backend.vulkan.VulkanDevice) (Object) this);
+        var device = (com.mojang.renderpearl.backend.vulkan.VulkanDevice) (Object) this;
+        io.github.andrexarlay.vulkancompat.rtx.WorldTargetManager.retireNeuralRenderingForDevice(device);
+        io.github.andrexarlay.vulkancompat.shaderhost.customrt.CustomRtStage.onDeviceClose(device);
+        io.github.andrexarlay.vulkancompat.shaderhost.iris.IrisRenderBridge.onDeviceClose(device);
+        io.github.andrexarlay.vulkancompat.compute.ComputeRenderBridge.onDeviceClose(device);
         FrameGenRuntime.onDeviceClose();
     }
 }

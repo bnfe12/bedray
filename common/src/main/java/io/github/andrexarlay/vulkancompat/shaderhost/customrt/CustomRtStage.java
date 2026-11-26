@@ -21,8 +21,8 @@ import io.github.andrexarlay.vulkancompat.shaderhost.mosaic.MosaicCodegen;
 import io.github.andrexarlay.vulkancompat.shaderhost.mosaic.MosaicGraph;
 import io.github.andrexarlay.vulkancompat.shaderhost.pack.PackSource;
 import io.github.andrexarlay.vulkancompat.shaderhost.pack.ScanLimits;
-import io.github.andrexarlay.vulkancompat.shaderhost.pack.ShaderpackDiscovery;
 import net.minecraft.client.renderer.state.level.CameraRenderState;
+import net.minecraft.world.attribute.EnvironmentAttributes;
 import org.lwjgl.vulkan.VK10;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -40,8 +40,8 @@ import java.util.Set;
 /**
  * Host path for a user-supplied ray-query compute shader (contract: {@code docs/CUSTOM_RT_SHADERS.md}).
  * <p>
- * {@code -Dbedray.customrt=<shaderpack file or folder name>} loads {@code shaders/bedray/rt.comp} from that pack at the
- * early bootstrap, compiles it with shaderc and checks its reflected bindings against the fixed set-0 contract. Each frame
+ * A Bedray pack supplies {@code shaders/bedray/mosaic.json} or {@code shaders/bedray/rt.comp}. The stage compiles the pack
+ * and checks its reflected bindings against the fixed set-0 contract. Each frame
  * in which hardware RT replaced the world image, the stage binds Bedray's scene TLAS, a camera/frame UBO, a copy of the
  * world color and the RT primary-ray distance, dispatches the shader and blits its RGBA16F output back into the world color
  * before hand/HUD (and before the optional Iris post stage). Same device, queue and target owner as the rest of the host.
@@ -67,7 +67,7 @@ public final class CustomRtStage {
 
     private static State state = State.DISABLED;
     private static String pack = "none";
-    private static String detail = "not requested (-D" + PACK_PROPERTY + "=<shaderpack>)";
+    private static String detail = "no Bedray shader pack selected";
     private static VulkanGlslPackCompiler.Compiled compiled;
     private static CustomRtResources resources;
     private static CustomRtExecutor executor;
@@ -97,6 +97,7 @@ public final class CustomRtStage {
     private static io.github.andrexarlay.vulkancompat.shaderhost.mosaic.MosaicWorld.Volume worldVolume =
         new io.github.andrexarlay.vulkancompat.shaderhost.mosaic.MosaicWorld.Volume();
     private static volatile Map<String, double[]> worldSettings = Map.of();
+    private static Map<String, double[]> pendingWorldSettings = Map.of();
 
     /** World volume size {x, y, z} the active graph asks for (graph settings worldRadius / worldHeight). */
     static int[] worldDims() {
@@ -123,6 +124,10 @@ public final class CustomRtStage {
     /** True while the running stage comes from mosaic.json: bindings 16 and 19 are then produced by the host. */
     private static boolean mosaicEntry;
     private static Object worldLevel;
+    private static String pendingSelection;
+    private static Path gameDir;
+    private static boolean selectionOverridden;
+    private static List<String> passLabels = List.of("final");
 
     /** A snapshot for the Mosaic editor's Runtime window. */
     public record Status(State state, String pack, String detail, long reloads, long dispatches, long compileMicros,
@@ -212,12 +217,34 @@ public final class CustomRtStage {
     private CustomRtStage() {}
 
     /** Early bootstrap: compile and validate; no device work. */
-    public static synchronized void bootstrap(Path gameDir) {
-        String name = System.getProperty(PACK_PROPERTY);
-        if (name == null || name.isBlank()) return;
-        pack = name.trim();
+    public static synchronized void bootstrap(Path directory) {
+        gameDir = directory;
+        String override = System.getProperty(PACK_PROPERTY);
+        selectionOverridden = override != null && !override.isBlank();
         try {
-            Path path = ShaderpackDiscovery.resolveChoice(gameDir.resolve("shaderpacks"), pack);
+            load(selectionOverridden ? override.trim() : BedrayShaderPacks.read(gameDir));
+        } catch (IOException | IllegalArgumentException e) {
+            fail("cannot read Bedray shader pack selection: " + e.getMessage());
+        }
+    }
+
+    static synchronized boolean selectionOverridden() {
+        return selectionOverridden;
+    }
+
+    /** Persists the choice and queues replacement at the next completed world frame. */
+    static synchronized void select(Path directory, String name) throws IOException {
+        if (selectionOverridden) throw new IOException("the launch argument overrides the shader pack selection");
+        BedrayShaderPacks.save(directory, name);
+        gameDir = directory;
+        pendingSelection = name;
+    }
+
+    private static void load(String name) {
+        if (name.isEmpty()) return;
+        pack = name;
+        try {
+            Path path = BedrayShaderPacks.resolve(gameDir, pack);
             if (!Files.exists(path)) {
                 fail("shaderpack not found: shaderpacks/" + pack);
                 return;
@@ -235,6 +262,7 @@ public final class CustomRtStage {
                 }
                 String root = packRoot(entry);
                 VulkanGlslPackCompiler.Compiled c;
+                long compileStart = System.nanoTime();
                 try {
                     c = compileStage(src, entry);
                 } catch (IllegalArgumentException e) {
@@ -262,6 +290,10 @@ public final class CustomRtStage {
                 }
                 compiled = c;
                 chain = pendingChain;
+                passLabels = pendingLabels;
+                worldSettings = pendingWorldSettings;
+                lastCompileMicros = (System.nanoTime() - compileStart) / 1000;
+                lastSpirvBytes = c.spirv().remaining();
                 mosaicEntry = entry.endsWith(".json");
                 activeMosaicGlsl = entry.endsWith(".json") ? lastCompiledMosaicGlsl : null;
                 int[] ls = c.module().localSize();
@@ -271,7 +303,7 @@ public final class CustomRtStage {
                     + (entry.endsWith(".json") ? ", mosaic graph via " + lastMosaicCompiler : "")
                     + chainSummary()
                     + resourceSummary(resources)
-                    + "; waiting for a hardware RT frame";
+                    + (usesTlas() ? "; waiting for a hardware RT frame" : "; waiting for a world frame");
                 LOGGER.info("[VKB-CUSTOMRT] pack=\"{}\" {}", pack, detail);
             }
         } catch (SpirvCompiler.SpirvCompileException e) {
@@ -279,6 +311,37 @@ public final class CustomRtStage {
         } catch (Exception | LinkageError e) {
             fail("load failed: " + flat(String.valueOf(e.getMessage())));
         }
+    }
+
+    private static void applySelection() {
+        if (pendingSelection == null) return;
+        String name = pendingSelection;
+        pendingSelection = null;
+        if (owner != null) onDeviceClose(owner);
+        compiled = null;
+        resources = null;
+        chain = List.of();
+        passLabels = List.of("final");
+        liveDir = null;
+        worldFeed = null;
+        worldLevel = null;
+        heightLevel = null;
+        worldVolume = new io.github.andrexarlay.vulkancompat.shaderhost.mosaic.MosaicWorld.Volume();
+        worldSettings = Map.of();
+        activeMosaicGlsl = null;
+        debugPreview = null;
+        debugNan = false;
+        forceReload = false;
+        broken = false;
+        lastProblem = null;
+        lastStats = null;
+        lastSpirvBytes = 0;
+        worldUpdateMicros = lastCompileMicros = lastReloadMillis = reloads = dispatches = 0;
+        lastPollNanos = 0;
+        state = State.DISABLED;
+        pack = "none";
+        detail = "no Bedray shader pack selected";
+        load(name);
     }
 
     /** Contract check on the reflected module; returns the reason for refusal or null. */
@@ -331,7 +394,7 @@ public final class CustomRtStage {
     }
 
     /** Pack entry to compile: mosaic.json wins over rt.comp; null when the pack has neither. */
-    private static String packEntry(PackSource src) {
+    static String packEntry(PackSource src) {
         String mosaic = src.entries().stream()
             .filter(e -> e.equals(MOSAIC) || e.endsWith("/" + MOSAIC)).findFirst().orElse(null);
         if (mosaic != null) return mosaic;
@@ -339,7 +402,7 @@ public final class CustomRtStage {
     }
 
     private static String packRoot(String entry) {
-        return entry.substring(0, entry.indexOf("bedray/"));
+        return entry.substring(0, entry.lastIndexOf("bedray/"));
     }
 
     /**
@@ -347,6 +410,9 @@ public final class CustomRtStage {
      * by {@link MosaicCodegen} into a synthetic {@code bedray/mosaic.generated.comp}; {@code rt.comp} compiles as-is.
      */
     static VulkanGlslPackCompiler.Compiled compileStage(PackSource src, String entry) throws Exception {
+        pendingChain = List.of();
+        pendingLabels = List.of("final");
+        pendingWorldSettings = Map.of();
         String root = packRoot(entry);
         Set<String> entries = new LinkedHashSet<>(src.entries());
         IncludeExpander.Reader packReader = e -> {
@@ -355,8 +421,7 @@ public final class CustomRtStage {
         };
         if (entry.endsWith(".json")) {
             MosaicGraph graph = MosaicGraph.parse(packReader.read(entry));
-            worldSettings = graph.settings();
-            pendingChain = List.of();
+            pendingWorldSettings = graph.settings();
             if (graph.multiPass()) return compileChain(graph, root, entries, src, packReader);
             String glsl = mosaicGlsl(graph);
             lastCompiledMosaicGlsl = glsl;
@@ -490,6 +555,7 @@ public final class CustomRtStage {
     /** Called once per frame after the world producer, before the Iris post stage. Never throws. */
     public static synchronized void render(RenderTarget target, CameraRenderState camera, WorldFrame.Renderer renderer) {
         MaterialLink.tick();
+        applySelection();
         if (liveDir != null) hotReload();
         if (compiled == null || broken) return;
         boolean traces = usesTlas();
@@ -535,7 +601,7 @@ public final class CustomRtStage {
             if (executor == null) {
                 owner = device;
                 executor = new CustomRtExecutor(device.vkDevice(), compiled, resources, chain, mosaicEntry, worldDims());
-                executor.passLabels = chain.isEmpty() ? List.of("final") : pendingLabels;
+                executor.passLabels = passLabels;
             }
             // Folder-pack live editing: changed rt.push / buffer<N>.bin bytes reach the next dispatch without a restart.
             if (resources != null && resources.refresh()) {
@@ -581,38 +647,43 @@ public final class CustomRtStage {
             }
         }
         if (recorded) {
+            if (dispatches == 0) LOGGER.info("[VKB-CUSTOMRT] pack=\"{}\" recorded its first dispatch, producer={}", pack, renderer);
             dispatches++;
             state = State.ACTIVE;
             detail = "dispatch recorded " + frame.color().width() + "x" + frame.color().height()
                 + (depth != null ? ", depth bound" : frame.depth() != null ? ", raster depth as ray distance" : ", no depth guide")
-                + chainSummary() + " (unverified in-game)";
+                + chainSummary();
         }
     }
 
     /**
-     * BedrayWorldInfo (binding 16): rain, thunder, biome temperature at the camera, sky colour, fog colour - read the way
-     * the Iris bridge reads them ({@link io.github.andrexarlay.vulkancompat.shaderhost.iris.IrisWorldCapture}). A value the
-     * game cannot give this frame keeps its last value.
+     * BedrayWorldInfo (binding 16): rain, thunder, biome temperature, sky and fog. Missing values keep their last sample.
      */
     private static void fillWorldInfo(CameraRenderState camera, float[] out) {
         var mc = net.minecraft.client.Minecraft.getInstance();
         var level = mc.level;
         if (level == null) return;
+        float partialTick = mc.getDeltaTracker().getGameTimeDeltaPartialTick(false);
         try {
-            var sample = io.github.andrexarlay.vulkancompat.shaderhost.iris.IrisWorldCapture.capture(camera).sample();
-            if (sample != null) {
-                out[0] = sample.rain();
-                System.arraycopy(sample.skyColor(), 0, out, 4, 3);
-                System.arraycopy(sample.fogColor(), 0, out, 8, 3);
-            }
+            out[0] = level.getRainLevel(partialTick);
+            out[1] = level.getThunderLevel(partialTick);
+            out[2] = level.getBiome(mc.gameRenderer.mainCamera().blockPosition()).value().getBaseTemperature();
         } catch (RuntimeException ignored) {
             // keep the last values
         }
         try {
-            out[1] = level.getThunderLevel(mc.getDeltaTracker().getGameTimeDeltaPartialTick(false));
-            out[2] = level.getBiome(mc.gameRenderer.mainCamera().blockPosition()).value().getBaseTemperature();
+            var sky = mc.gameRenderer.mainCamera().attributeProbe().getValue(EnvironmentAttributes.SKY_COLOR, partialTick);
+            out[4] = sky.x();
+            out[5] = sky.y();
+            out[6] = sky.z();
         } catch (RuntimeException ignored) {
             // keep the last values
+        }
+        var fog = camera == null || camera.fogData == null ? null : camera.fogData.color;
+        if (fog != null) {
+            out[8] = fog.x();
+            out[9] = fog.y();
+            out[10] = fog.z();
         }
     }
 
@@ -743,6 +814,8 @@ public final class CustomRtStage {
             }
             compiled = c;
             chain = pendingChain;
+            passLabels = pendingLabels;
+            worldSettings = pendingWorldSettings;
             mosaicEntry = entry.endsWith(".json");
             activeMosaicGlsl = entry.endsWith(".json") ? lastCompiledMosaicGlsl : null;
             lastSpirvBytes = c.spirv().remaining();
@@ -793,11 +866,13 @@ public final class CustomRtStage {
 
     /** Device close: release every resource of this stage (the bridge already flushed queued work). */
     public static synchronized void onDeviceClose(VulkanDevice device) {
-        if (owner == device && executor != null) {
-            device.createCommandEncoder().submit(); // queued references first
-            VK10.vkDeviceWaitIdle(device.vkDevice());
-            executor.close();
-            executor = null;
+        if (owner == device) {
+            if (executor != null) {
+                device.createCommandEncoder().submit(); // queued references first
+                VK10.vkDeviceWaitIdle(device.vkDevice());
+                executor.close();
+                executor = null;
+            }
             owner = null;
             if (state == State.ACTIVE || state == State.WAITING) state = State.COMPILED;
         }

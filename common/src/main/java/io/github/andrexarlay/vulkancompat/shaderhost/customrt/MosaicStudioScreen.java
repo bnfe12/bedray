@@ -19,6 +19,7 @@ public final class MosaicStudioScreen extends Screen {
     /** Opens Studio on the active folder pack (or Studio's start page) and this screen behind it. */
     public static StudioLauncher.Result open() {
         Minecraft mc = Minecraft.getInstance();
+        if (!StudioLauncher.installed(mc.gameDirectory.toPath())) return StudioLauncher.Result.FAILED;
         captureWorld(mc);
         java.nio.file.Path graph = CustomRtStage.editableMosaicPath();
         StudioLauncher.onHidden(() -> mc.execute(() -> {

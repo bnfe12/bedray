@@ -1,30 +1,36 @@
 # Custom ray-tracing shaders on Bedray — host contract
 
-Development feature, opt-in, source-only. Two paths share one host, device, queue and world target owner:
+Bedray shader packs use the game's Vulkan device and world target. Bedray includes two development paths:
 
-1. **Custom RT stage**: a small ray-query compute shader you write against the fixed contract below. It runs
-   after hardware RT produced the world image and before hand/HUD and the optional Iris post stage.
+1. **Bedray shader packs**: a compute shader or Mosaic graph against the fixed contract below. The pack runs
+   after the world image and before the hand and HUD. Pack selection and execution require only Bedray.
 2. **Ray-tracing-pipeline packs (Dirt RT)**: Vulkanite-style packs with `rayN.rgen` and `rayN_0.rmiss/.rchit/.rahit`.
    Bedray compiles them and builds their pipeline, but cannot trace them yet (see the last section).
 
-Nothing here was run in a game session. "Compiled" below means shaderc produced SPIR-V through the same Java code the
-mod runs at startup; it does not mean the image is correct.
+## Load a Bedray pack
 
-## Custom RT stage
+1. Put a folder or ZIP in `<game>/shaderpacks/`. A Bedray pack contains `shaders/bedray/rt.comp` or
+   `shaders/bedray/mosaic.json`. When both exist, the graph takes precedence. ZIPs can contain an outer pack folder.
+2. Open **Bedray Shader Packs** from the **Overview** tab of Bedray's settings. Choose the pack,
+   or choose **Off** for the built-in renderer. The next world frame applies the selection.
 
-Activation (session only):
+The `examples/bedray-color-grade` pack applies a warm color grade on raster as well as ray-traced frames.
+Copy its folder to `shaderpacks/` to try it.
+
+Bedray stores the folder or ZIP filename as `shaderPack` in `<game>/config/bedray-shaders.properties`.
+An absent file or empty value selects Off. The JVM override below remains available and locks the selection for the session.
 
 ```text
 -Dbedray.customrt=<file or folder name in shaderpacks/>
 ```
 
-The pack must contain `shaders/bedray/rt.comp`. `#include` works inside the pack's `shaders/` folder with Iris
-semantics (pack-root confined). The entry is Vulkan GLSL 460, compiled for Vulkan 1.2 / SPIR-V 1.4, with
-`BEDRAY_CUSTOM_RT` defined to `1`. Shader edits hot-reload in **folder** packs (see below); zip packs need a restart.
+`rt.comp` is Vulkan GLSL 460, compiled for Vulkan 1.2 / SPIR-V 1.4, with `BEDRAY_CUSTOM_RT` defined to `1`.
+`#include` is confined to the pack's `shaders/` folder. Folder packs hot-reload shader source changes.
+Refresh the list and select the ZIP again after replacing it on disk.
 
-The stage runs only in frames where hardware RT (`rt_mode` rays or path) replaced the world image, because only then
-does a scene TLAS exist. Temporal upscaling and frame generation must be off: their history would not contain the
-stage's output. Every refusal is shown in F3 (`[CUSTOM-RT]`, diag section) and in the log (`[VKB-CUSTOMRT]`).
+The scene TLAS is available on frames drawn by hardware RT. Packs that don't declare binding 0 can also run on
+raster frames. Temporal upscaling and frame generation must be off because their history would omit the pack's output.
+When a pack cannot run, Bedray keeps the world producer's image and reports the reason in F3 (`[CUSTOM-RT]`).
 
 ### Bindings (set 0 only)
 

@@ -254,6 +254,9 @@ public final class BedrayConfigScreen extends Screen {
                 rebuildRows();
             });
         }
+        if (browsing && category == SettingsDraft.Category.OVERVIEW)
+            addAction(Component.translatable("bedray.packs.title"), () -> minecraft.gui.setScreen(
+                new io.github.andrexarlay.vulkancompat.shaderhost.customrt.BedrayShaderPacksScreen(this, minecraft.gameDirectory.toPath())));
         if (browsing && category == SettingsDraft.Category.OVERVIEW && draft.hasQualityProfile())
             addAction(tr("bedray.settings.customize", "Customize current quality"), () -> { draft.customize(); rebuildRows(); });
         if (browsing && category == SettingsDraft.Category.OVERVIEW && draft.hasQualityProfile() && !draft.voxel())

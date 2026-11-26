@@ -1,0 +1,55 @@
+plugins {
+    id 'application'
+}
+
+version = rootProject.mod_version
+
+repositories {
+    mavenCentral()
+}
+
+java {
+    toolchain {
+        languageVersion = JavaLanguageVersion.of(25)
+    }
+}
+
+tasks.withType(JavaCompile).configureEach {
+    options.encoding = 'UTF-8'
+}
+
+application {
+    mainClass = 'io.github.andrexarlay.vulkancompat.shaderhost.mosaic.studio.MosaicStudio'
+    applicationDefaultJvmArgs = ['--enable-native-access=ALL-UNNAMED']
+}
+
+distributions.main.contents {
+    from(rootProject.files('COPYING', 'LICENSE', 'NOTICE', 'THIRD_PARTY_NOTICES.md'))
+}
+
+def os = System.getProperty('os.name').toLowerCase(Locale.ROOT)
+def arch = System.getProperty('os.arch').toLowerCase(Locale.ROOT)
+def platform = os.startsWith('windows') ? 'windows' : os.startsWith('mac') ? 'macos' : 'linux'
+def natives = "natives-${platform}" + (arch in ['aarch64', 'arm64'] ? '-arm64' : '')
+
+dependencies {
+    implementation project(':common')
+    implementation project(':core')
+    implementation 'com.google.code.gson:gson:2.11.0'
+    implementation 'net.java.dev.jna:jna-platform:5.17.0'
+    implementation 'org.joml:joml:1.10.8'
+    implementation "org.lwjgl:lwjgl:${rootProject.lwjgl_version}"
+    implementation "org.lwjgl:lwjgl-shaderc:${rootProject.lwjgl_version}"
+    implementation "org.lwjgl:lwjgl-vulkan:${rootProject.lwjgl_version}"
+    runtimeOnly "org.lwjgl:lwjgl:${rootProject.lwjgl_version}:${natives}"
+    runtimeOnly "org.lwjgl:lwjgl-shaderc:${rootProject.lwjgl_version}:${natives}"
+    runtimeOnly "org.slf4j:slf4j-simple:${rootProject.slf4j_version}"
+    testImplementation 'org.junit.jupiter:junit-jupiter-api:5.10.2'
+    testRuntimeOnly 'org.junit.jupiter:junit-jupiter-engine:5.10.2'
+    testRuntimeOnly 'org.junit.platform:junit-platform-launcher:1.10.2'
+}
+
+tasks.named('test') {
+    useJUnitPlatform()
+    jvmArgs '--enable-native-access=ALL-UNNAMED'
+}

@@ -89,9 +89,7 @@ public final class VulkanRtxKeyBinds {
     }
 
     /**
-     * Opens Mosaic Studio inside the game - the same app as the desktop Studio, started from Bedray's jar and laid
-     * over the game window - on the active folder pack's graph. Only when it cannot start does the older in-game
-     * editor screen open instead.
+     * Opens the separate Studio on the active folder pack's graph, or the compact in-game editor.
      */
     private static void openMosaicEditor() {
         if (io.github.andrexarlay.vulkancompat.shaderhost.customrt.MosaicStudioScreen.open()

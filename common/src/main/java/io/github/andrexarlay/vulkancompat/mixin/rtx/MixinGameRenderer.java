@@ -224,6 +224,8 @@ public abstract class MixinGameRenderer implements GameRendererTargetAccessor {
                 : io.github.andrexarlay.vulkancompat.rt.world.RtFrameRenderer.displayedThisFrame(this.mainRenderTarget)
                     ? io.github.andrexarlay.vulkancompat.rtx.frame.WorldFrame.Renderer.HARDWARE_RT
                     : io.github.andrexarlay.vulkancompat.rtx.frame.WorldFrame.Renderer.RASTER;
+            io.github.andrexarlay.vulkancompat.shaderhost.customrt.CustomRtStage.render(
+                this.mainRenderTarget, this.gameRenderState.levelRenderState.cameraRenderState, producer);
             io.github.andrexarlay.vulkancompat.shaderhost.iris.IrisRenderBridge.renderFrame(
                 this.mainRenderTarget, this.gameRenderState.levelRenderState.cameraRenderState, producer);
             io.github.andrexarlay.vulkancompat.rt.overlay.RtBlockOutline.replay(this.mainRenderTarget,

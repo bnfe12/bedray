@@ -1,0 +1,8 @@
+{
+  "nodes": [
+    {"id": "world", "type": "mosaic.sceneColor", "x": 0, "y": 0},
+    {"id": "warm", "type": "mosaic.const", "value": [1.0, 0.78, 0.40, 1.0], "x": 0, "y": 130},
+    {"id": "grade", "type": "mosaic.mul", "inputs": {"a": "world", "b": "warm"}, "x": 250, "y": 0},
+    {"id": "output", "type": "mosaic.output", "inputs": {"color": "grade"}, "x": 500, "y": 0}
+  ]
+}

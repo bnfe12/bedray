@@ -1,5 +1,6 @@
 package io.github.andrexarlay.vulkancompat.shaderhost.customrt;
 
+import com.google.gson.JsonParser;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
@@ -7,25 +8,23 @@ import java.io.BufferedReader;
 import java.io.File;
 import java.io.InputStreamReader;
 import java.io.Writer;
-import java.net.URISyntaxException;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.StandardOpenOption;
 import java.util.ArrayList;
-import java.util.LinkedHashSet;
 import java.util.List;
-import java.util.Set;
+import java.util.stream.Collectors;
 
 /**
- * Mosaic Studio inside the game: the very same app as the desktop Studio, started from Bedray's jar with the game's
- * Java and libraries (gson, LWJGL with shaderc, JNA). On Windows it gets the game window's handle and lives over the
+ * Optional bridge to a separately installed Mosaic Studio. On Windows it gets the game window's handle and lives over the
  * game's client area as an owned window (StudioEmbed), so it is a screen of the game; elsewhere it is a normal window.
  * One Studio process stays alive for the session: J shows it again instantly, Esc hides it.
  */
 public final class StudioLauncher {
     private static final Logger LOGGER = LoggerFactory.getLogger("VulkanRtx/MosaicStudio");
     public static final String MAIN = "io.github.andrexarlay.vulkancompat.shaderhost.mosaic.studio.MosaicStudio";
+    private static final String HOME_PROPERTY = "bedray.studio.home";
     private static Process studio;
     private static Writer control;
     private static volatile Runnable onHidden = () -> { };
@@ -51,8 +50,9 @@ public final class StudioLauncher {
             return Result.SHOWN;
         }
         try {
-            List<String> args = arguments(System.getProperty("java.class.path", ""), ownJar(),
-                System.getProperty("java.library.path"), System.getProperty("org.lwjgl.librarypath"), hostWindow, mosaicJson);
+            String classpath = studioClasspath(gameDir);
+            if (classpath == null) return Result.FAILED;
+            List<String> args = arguments(classpath, hostWindow, mosaicJson);
             Path dir = Files.createDirectories(gameDir.resolve("bedray-studio"));
             Path argFile = dir.resolve("studio.args");
             // an @argfile: the game's classpath is longer than a Windows command line may be
@@ -71,6 +71,15 @@ public final class StudioLauncher {
         } catch (Exception | LinkageError e) {
             LOGGER.warn("[VKB-MOSAIC] Mosaic Studio could not start: {}", e.toString());
             return Result.FAILED;
+        }
+    }
+
+    static boolean installed(Path gameDir) {
+        try {
+            return studioClasspath(gameDir) != null;
+        } catch (Exception e) {
+            LOGGER.warn("[VKB-MOSAIC] could not read the separate Studio installation: {}", e.toString());
+            return false;
         }
     }
 
@@ -105,30 +114,28 @@ public final class StudioLauncher {
     }
 
     /** The JVM arguments of the Studio process (without the java executable). */
-    static List<String> arguments(String gameClasspath, Path ownJar, String libraryPath, String lwjglPath, long hostWindow,
-                                  Path mosaicJson) {
-        Set<String> cp = new LinkedHashSet<>();
-        if (ownJar != null) cp.add(ownJar.toAbsolutePath().toString());
-        for (String e : gameClasspath.split(File.pathSeparator)) if (!e.isBlank()) cp.add(e);
+    static List<String> arguments(String studioClasspath, long hostWindow, Path mosaicJson) {
         List<String> out = new ArrayList<>();
         out.add("--enable-native-access=ALL-UNNAMED");
-        // memory: Settings > Editor > Studio memory (the game runs beside it, so the default stays modest)
-        int mb = 1024;
-        try {
-            mb = io.github.andrexarlay.vulkancompat.shaderhost.mosaic.studio.StudioSettings.load().studioMemoryMb;
-        } catch (RuntimeException | LinkageError ignored) {
-            // the default
-        }
-        out.add("-Xmx" + mb + "m");
+        out.add("-Xmx" + studioHeapMiB() + "m");
         out.add("-XX:+UseSerialGC"); // the smallest collector footprint: Studio is an editor, not a server
         if (hostWindow != 0) out.add("-Dmosaic.embed.hwnd=" + hostWindow);
-        if (libraryPath != null && !libraryPath.isBlank()) out.add("-Djava.library.path=" + libraryPath);
-        if (lwjglPath != null && !lwjglPath.isBlank()) out.add("-Dorg.lwjgl.librarypath=" + lwjglPath);
         out.add("-cp");
-        out.add(String.join(File.pathSeparator, cp));
+        out.add(studioClasspath);
         out.add(MAIN);
         if (mosaicJson != null) out.add(mosaicJson.toAbsolutePath().toString());
         return out;
+    }
+
+    private static int studioHeapMiB() {
+        Path settings = Path.of(System.getProperty("user.home"), ".bedray", "mosaic-studio.json");
+        try (var reader = Files.newBufferedReader(settings)) {
+            var value = JsonParser.parseReader(reader).getAsJsonObject().get("studioMemoryMb");
+            if (value != null) return Math.clamp(value.getAsInt(), 384, 8192);
+        } catch (java.io.IOException | RuntimeException ignored) {
+            // Studio's default also applies when it has never saved preferences.
+        }
+        return 1024;
     }
 
     /** Java @argfile quoting: every argument in double quotes, backslashes doubled. */
@@ -146,13 +153,14 @@ public final class StudioLauncher {
         return Files.isRegularFile(javaw) ? javaw.toString() : home.resolve("java").toString();
     }
 
-    /** The jar (or class folder) Bedray's classes come from. */
-    private static Path ownJar() {
-        try {
-            var src = StudioLauncher.class.getProtectionDomain().getCodeSource();
-            return src == null ? null : Path.of(src.getLocation().toURI());
-        } catch (URISyntaxException | IllegalArgumentException | SecurityException e) {
-            return null;
+    private static String studioClasspath(Path gameDir) throws java.io.IOException {
+        Path lib = gameDir.resolve(System.getProperty(HOME_PROPERTY, "bedray-studio/app")).resolve("lib");
+        if (!Files.isDirectory(lib)) return null;
+        try (var files = Files.list(lib)) {
+            List<Path> jars = files.filter(Files::isRegularFile)
+                .filter(p -> p.getFileName().toString().endsWith(".jar")).sorted().toList();
+            if (jars.stream().noneMatch(p -> p.getFileName().toString().startsWith("mosaic-studio-"))) return null;
+            return jars.stream().map(p -> p.toAbsolutePath().toString()).collect(Collectors.joining(File.pathSeparator));
         }
     }
 }

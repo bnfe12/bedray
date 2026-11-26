@@ -36,5 +36,6 @@ public final class RtxAutotest {
         AutotestScenarios.register(new ParticlesScenario());
         AutotestScenarios.register(new IrisScenario());
         AutotestScenarios.register(new MosaicStudioScenario());
+        AutotestScenarios.register(new BedrayShaderPacksScenario());
     }
 }

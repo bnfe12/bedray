@@ -4,13 +4,25 @@ title: Mosaic Studio
 
 # Mosaic Studio
 
-Mosaic Studio is the node editor of Bedray: a desktop app for shaders and materials, with a matching editor inside
-the game. The **mod** part lives inside Bedray (it runs the shaders and loads the materials). The **app** runs next
-to Minecraft, or without it.
+Mosaic Studio is a separate desktop app for editing Bedray shader graphs and materials. Bedray ships the pack
+runtime, pack picker and a compact in-game graph editor.
 
 > Status: in development on the `mosaic-studio` branch. Mosaic graphs run in the game (2026-11-25: multi-pass bloom,
 > temporal smoothing, voxel sun shadows and screen AO on raster, checked by the autotest on an integrated GPU). Still to
 > check on an RTX PC: the ray-traced renderer with Mosaic, result frames, material reload.
+
+## Run the desktop app
+
+Build it with `gradlew :mosaic-studio:installDist`, then run `mosaic-studio` (or `mosaic-studio.bat` on Windows)
+from `mosaic-studio/build/install/mosaic-studio/bin/`. It uses Java 25 and works without a running game.
+The installed distribution is built for the operating system and CPU architecture that ran Gradle.
+
+For the optional in-game launch, put the installed distribution (including its `lib/` folder) at
+`<game>/bedray-studio/app/`, or point `-Dbedray.studio.home` to it. Press **J** to open it over the game on
+Windows. With no app installed, **J** opens the compact graph editor.
+
+To use an exported pack, place it in `<game>/shaderpacks/` and select it in **Bedray Shader Packs**.
+See the [pack format and bindings](CUSTOM_RT_SHADERS.md).
 
 ## What it does
 

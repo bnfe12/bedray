@@ -522,7 +522,6 @@ public final class IrisRenderBridge {
 
     public static void onDeviceClose(VulkanDevice device) {
         if (owner == device) retire();
-        io.github.andrexarlay.vulkancompat.shaderhost.customrt.CustomRtStage.onDeviceClose(device);
         io.github.andrexarlay.vulkancompat.shaderhost.rtpipeline.RtPipelineRuntime.onDeviceClose(device);
         WorldFrames.invalidateDevice(device);
     }
@@ -548,8 +547,6 @@ public final class IrisRenderBridge {
     }
 
     public static boolean renderFrame(RenderTarget target, CameraRenderState camera, WorldFrame.Renderer renderer) {
-        // Optional custom ray-query stage over the producer's completed image, before the Iris post stage.
-        io.github.andrexarlay.vulkancompat.shaderhost.customrt.CustomRtStage.render(target, camera, renderer);
         if (failed || cleanupBroken || !Boolean.getBoolean("bedray.iris.post") || ShaderHosts.active() != ShaderHostKind.IRIS) return false;
         var device = VulkanCapabilityChecker.getVulkanDevice();
         if (device == null) return false;
