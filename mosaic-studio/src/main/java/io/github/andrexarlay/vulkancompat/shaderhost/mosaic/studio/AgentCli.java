@@ -53,6 +53,7 @@ public final class AgentCli {
     }
 
     public static void main(String[] args) {
+        MosaicStudio.configureVulkanStack();
         System.exit(run(args, System.out));
     }
 
