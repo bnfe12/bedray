@@ -19,6 +19,7 @@ public abstract class MixinVulkanDeviceFrameGen {
         io.github.andrexarlay.vulkancompat.shaderhost.customrt.CustomRtStage.onDeviceClose(device);
         io.github.andrexarlay.vulkancompat.shaderhost.iris.IrisRenderBridge.onDeviceClose(device);
         io.github.andrexarlay.vulkancompat.compute.ComputeRenderBridge.onDeviceClose(device);
+        io.github.andrexarlay.vulkancompat.rtx.debug.PerfMonitor.onDeviceClose(device.vkDevice());
         FrameGenRuntime.onDeviceClose();
     }
 }

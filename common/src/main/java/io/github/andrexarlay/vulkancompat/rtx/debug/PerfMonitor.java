@@ -251,6 +251,22 @@ public final class PerfMonitor {
         }
     }
 
+    /** Queues destruction while the owning device's command encoder is still alive. */
+    public static void onDeviceClose(VkDevice device) {
+        if (pool == null || vkDevice != device) return;
+        pool.close();
+        pool = null;
+        vkPool = VK10.VK_NULL_HANDLE;
+        vkDevice = null;
+        MemoryUtil.memFree(results);
+        results = null;
+        java.util.Arrays.fill(written, false);
+        java.util.Arrays.fill(slotFrames, -1L);
+        harvestedFrame = -1L;
+        frameOpen = false;
+        LOGGER.info("[VKB-PERF] gpu_timestamps=released");
+    }
+
     private static boolean ensurePool() {
         if (pool != null) {
             return true;
