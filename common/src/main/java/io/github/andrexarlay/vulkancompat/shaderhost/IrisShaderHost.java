@@ -3,6 +3,7 @@ package io.github.andrexarlay.vulkancompat.shaderhost;
 import io.github.andrexarlay.vulkancompat.shaderhost.glsl.SpirvCompiler;
 import io.github.andrexarlay.vulkancompat.shaderhost.iris.IrisPackOptions;
 import io.github.andrexarlay.vulkancompat.shaderhost.iris.IrisPassGraph;
+import io.github.andrexarlay.vulkancompat.shaderhost.iris.IrisStandardMacros;
 import io.github.andrexarlay.vulkancompat.shaderhost.pack.IrisPackSettings;
 import io.github.andrexarlay.vulkancompat.shaderhost.pack.PackReport;
 import io.github.andrexarlay.vulkancompat.shaderhost.pack.PackReportCache;
@@ -190,6 +191,7 @@ public final class IrisShaderHost implements ShaderHost {
         // Raster core first: the primary path for shader_host=iris. Its build is self-validating and accepts shadow,
         // gbuffers, deferred, composite and final, so it must not be gated by the composite-only validate() below.
         activeFolder = IrisPassGraph.folderFor(report, IrisPassGraph.OVERWORLD);
+        IrisStandardMacros.configure(ctx.gameDir());
         ShaderHostStatus raster = buildFullGraphs(pack, report);
 
         // The composite post host is opt-in. When enabled it builds per-dimension fullscreen graphs and its READY message
@@ -253,7 +255,6 @@ public final class IrisShaderHost implements ShaderHost {
             return validation;
         }
 
-        io.github.andrexarlay.vulkancompat.shaderhost.iris.IrisStandardMacros.configure(ctx.gameDir());
         String primary = IrisPassGraph.folderFor(report, IrisPassGraph.OVERWORLD);
         Map<String, IrisPassGraph> built = new LinkedHashMap<>();
         List<String> otherFailures = new ArrayList<>();

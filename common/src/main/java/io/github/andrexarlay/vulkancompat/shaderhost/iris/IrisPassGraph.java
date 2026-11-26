@@ -59,21 +59,6 @@ public final class IrisPassGraph {
     private static final Pattern FINAL_PATTERN = Pattern.compile("^final(_[a-z])?$");
     private static final Pattern VEC2_TEXCOORD = Pattern.compile("\\b(?:varying|in)\\s+vec2\\s+texcoord\\b");
 
-    /** Iris StandardMacros: {@code MC_RENDER_STAGE_<phase> = WorldRenderingPhase.ordinal()} (Iris 1.11.7 enum order). */
-    private static final Map<String, String> RENDER_STAGE_MACROS = renderStageMacros();
-
-    private static Map<String, String> renderStageMacros() {
-        String[] phases = {"NONE", "SKY", "SUNSET", "CUSTOM_SKY", "SUN", "MOON", "STARS", "VOID",
-            "TERRAIN_SOLID", "TERRAIN_CUTOUT_MIPPED", "TERRAIN_CUTOUT", "ENTITIES", "BLOCK_ENTITIES",
-            "DESTROY", "OUTLINE", "DEBUG", "HAND_SOLID", "TERRAIN_TRANSLUCENT", "TRIPWIRE", "PARTICLES",
-            "CLOUDS", "RAIN_SNOW", "WORLD_BORDER", "HAND_TRANSLUCENT"};
-        Map<String, String> m = new LinkedHashMap<>();
-        for (int i = 0; i < phases.length; i++) {
-            m.put("MC_RENDER_STAGE_" + phases[i], Integer.toString(i));
-        }
-        return Collections.unmodifiableMap(m);
-    }
-
     /**
      * Represents a single fullscreen raster pass in the graph.
      */
@@ -812,11 +797,10 @@ public final class IrisPassGraph {
             customSamplers.put(custom, binding++);
         }
         IrisUniformBlock.Layout exprLayout = IrisUniformBlock.layout(settings.expressionUniforms());
-        Map<String, String> defines = new LinkedHashMap<>();
-        defines.put("MC_VERSION", "260300");
-        defines.put("IS_IRIS", "");
-        defines.put("MC_GL_VERSION", "450");
-        defines.putAll(RENDER_STAGE_MACROS);
+        Map<String, String> defines = new LinkedHashMap<>(IrisStandardMacros.current().macros());
+        // The forward executor does not yet supply the normal and specular texture atlases.
+        defines.remove("MC_NORMAL_MAP");
+        defines.remove("MC_SPECULAR_MAP");
         Map<String, String> options = settings.options();
 
         IncludeExpander expander = new IncludeExpander(report.shadersRoot(), entry -> new String(src.read(entry), StandardCharsets.UTF_8));
