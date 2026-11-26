@@ -1,5 +1,6 @@
 package io.github.andrexarlay.vulkancompat.shaderhost.mosaic.studio;
 
+import io.github.andrexarlay.vulkancompat.shaderhost.mosaic.MosaicDocument;
 import javax.imageio.ImageIO;
 import javax.swing.*;
 import javax.swing.border.EmptyBorder;
@@ -38,7 +39,7 @@ final class PreviewPanel extends Panels.Listening {
     volatile String message = "Starting the GPU...";
     volatile boolean playing = true;
     private final JButton play;
-    private JToggleButton bypassButton;
+    private JToggleButton bypassButton, nodeButton;
     private final Thread worker;
     private volatile boolean alive = true;
     private long start = System.nanoTime();
@@ -74,6 +75,40 @@ final class PreviewPanel extends Panels.Listening {
     private final JComboBox<Compare> compareBox = new JComboBox<>(Compare.values());
     private long lastLoop = System.nanoTime();
     private long atlasChecked;
+    /** Node (N): the preview shows the output of the selected node instead of the graph's final picture. */
+    volatile boolean nodeMode;
+    private String nodeKey;
+    private java.util.List<GpuPreview.PassRun> nodeRuns;
+    private volatile boolean nodeCompiling;
+
+    /** The selected node's output as a pass (one-pass graphs; compiled in the background, cached per graph and node). */
+    private java.util.List<GpuPreview.PassRun> nodeRuns() {
+        MosaicDocument.ENode n = model.primary;
+        var g = model.analysis.graph();
+        if (n == null || g == null || g.multiPass()) return null;
+        String key = System.identityHashCode(g) + "|" + n.id;
+        if (key.equals(nodeKey)) return nodeRuns;
+        if (nodeCompiling) return nodeRuns;
+        nodeCompiling = true;
+        Thread t = new Thread(() -> {
+            java.util.List<GpuPreview.PassRun> made = null;
+            try {
+                var r = io.github.andrexarlay.vulkancompat.shaderhost.mosaic.MosaicShaderCheck.compile(io.github.andrexarlay.vulkancompat.shaderhost.mosaic
+                    .MosaicCodegen.generate(g, new io.github.andrexarlay.vulkancompat.shaderhost.mosaic.MosaicCodegen.Options(n.id, false, true, true), false));
+                if (r.ok()) made = java.util.List.of(new GpuPreview.PassRun(r.spirv(), 1, -1));
+            } catch (Exception ignored) {
+                // no node picture
+            }
+            nodeRuns = made;
+            nodeKey = key;
+            nodeCompiling = false;
+            lastKey = null;
+        }, "mosaic-node-preview");
+        t.setDaemon(true);
+        t.start();
+        return nodeRuns;
+    }
+
     /** Bypass (B): the world without the graph, as the game draws it before your nodes. */
     volatile boolean bypass;
     private static java.util.List<GpuPreview.PassRun> passThrough;
@@ -188,7 +223,7 @@ final class PreviewPanel extends Panels.Listening {
         row3.add(compareBox);
         row3.add(button("Keep A", "Keep the frame shown now as A to compare against (change something, then look at Split or Difference)",
             this::keepReference));
-        JToggleButton bypassBtn = new JToggleButton("Bypass");
+        JToggleButton bypassBtn = toggle("Bypass");
         bypassBtn.setToolTipText("The world without your graph, as the game draws it before your nodes (B). Keep A + Split compares them.");
         bypassBtn.addActionListener(e -> {
             bypass = bypassBtn.isSelected();
@@ -196,6 +231,14 @@ final class PreviewPanel extends Panels.Listening {
         });
         this.bypassButton = bypassBtn;
         row3.add(bypassBtn);
+        JToggleButton nodeBtn = toggle("Node");
+        nodeBtn.setToolTipText("Show the output of the selected node instead of the final picture (N); one-pass graphs");
+        nodeBtn.addActionListener(e -> {
+            nodeMode = nodeBtn.isSelected();
+            lastKey = null;
+        });
+        this.nodeButton = nodeBtn;
+        row3.add(nodeBtn);
         JButton views = button("Views", "Saved cameras: save this view, go back to one (keys 1..9), the start view (R)", () -> { });
         views.addActionListener(e -> {
             JPopupMenu vm = viewsMenu();
@@ -337,6 +380,11 @@ final class PreviewPanel extends Panels.Listening {
                     e.consume();
                     return;
                 }
+                if (code == java.awt.event.KeyEvent.VK_N && nodeButton != null) {
+                    nodeButton.doClick();
+                    e.consume();
+                    return;
+                }
                 if (code == java.awt.event.KeyEvent.VK_B && bypassButton != null) {
                     bypassButton.doClick();
                     e.consume();
@@ -376,6 +424,25 @@ final class PreviewPanel extends Panels.Listening {
         worker = new Thread(this::loop, "mosaic-gpu-preview");
         worker.setDaemon(true);
         worker.start();
+    }
+
+    /** A toggle in the studio's look: dark when off, the accent when on. */
+    private static JToggleButton toggle(String text) {
+        JToggleButton t = new JToggleButton(text);
+        t.setFont(UI_S);
+        t.setFocusable(false);
+        t.setMargin(new Insets(2, 8, 2, 8));
+        t.setContentAreaFilled(false);
+        t.setOpaque(true);
+        Runnable paint = () -> {
+            t.setBackground(t.isSelected() ? StudioWidgets.mix(PANEL2, SELECT, 0.45) : BUTTON);
+            t.setForeground(t.isSelected() ? Color.WHITE : TEXT);
+            t.setBorder(BorderFactory.createCompoundBorder(BorderFactory.createLineBorder(t.isSelected() ? SELECT : EDGE),
+                new EmptyBorder(3, 8, 3, 8)));
+        };
+        paint.run();
+        t.addItemListener(e -> paint.run());
+        return t;
     }
 
     /** The time slider follows the camera's time of day (without a feedback loop: the slider sets the same time). */
@@ -979,7 +1046,10 @@ final class PreviewPanel extends Panels.Listening {
                     Thread.sleep(400);
                     continue;
                 }
-                if (model.materialDoc()) {
+                // a material: the world without a shader graph, its blocks from the resource packs (Mosaic Materials included),
+                // so a saved material shows on the world (the textures reload when the pack changes)
+                boolean materialWorld = model.materialDoc() && wv != null && passThrough() != null;
+                if (model.materialDoc() && !materialWorld) {
                     show(null, "Materials preview on the Material panel");
                     Thread.sleep(400);
                     continue;
@@ -989,19 +1059,20 @@ final class PreviewPanel extends Panels.Listening {
                     Thread.sleep(300);
                     continue;
                 }
-                if (c == null && model.generated != null && !model.compiling) {
+                if (!materialWorld && c == null && model.generated != null && !model.compiling) {
                     SwingUtilities.invokeLater(model::compileNow); // a graph opened without edits has not been compiled yet
                     show(shown, "Compiling...");
                     Thread.sleep(250);
                     continue;
                 }
-                if (c == null || !c.ok() || c.spirv() == null) {
+                if (!materialWorld && (c == null || !c.ok() || c.spirv() == null)) {
                     show(shown, model.compiling ? "Compiling..." : "The graph does not compile: see Problems");
                     Thread.sleep(250);
                     continue;
                 }
                 var runs = model.passRuns;
                 Object key = java.util.List.of(System.identityHashCode(c), System.identityHashCode(input), s, System.identityHashCode(runs),
+                    nodeMode ? String.valueOf(nodeKey) + (model.primary == null ? "" : model.primary.id) : "", bypass,
                     wv == null ? 0 : System.identityHashCode(worldView), lookKey());
                 if (!playing && key.equals(lastKey)) {
                     Thread.sleep(120);
@@ -1028,8 +1099,12 @@ final class PreviewPanel extends Panels.Listening {
                     float t = (System.nanoTime() - start) / 1e9f;
                     gpu.worldWidth = StudioUi.settings.previewWidth;
                     gpu.worldHeight = StudioUi.settings.previewHeight;
-                    var list = runs != null ? runs : java.util.List.of(new GpuPreview.PassRun(c.spirv(), 1, -1));
-                    if (bypass && passThrough() != null) list = passThrough();
+                    var list = (bypass || materialWorld) && passThrough() != null ? passThrough()
+                        : runs != null ? runs : java.util.List.of(new GpuPreview.PassRun(c.spirv(), 1, -1));
+                    if (!bypass && !materialWorld && nodeMode) {
+                        var nr = nodeRuns();
+                        if (nr != null) list = nr;
+                    }
                     out = gpu.runChain(list, input, t, frame++, extras(), wv);
                 } catch (UnsupportedOperationException e) {
                     show(null, e.getMessage());

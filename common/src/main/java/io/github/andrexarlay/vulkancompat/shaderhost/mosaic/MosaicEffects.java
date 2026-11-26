@@ -989,8 +989,10 @@ public final class MosaicEffects {
 
     public static final List<Part> PARTS = List.of(
         new Part("partSky", "Sky", "mosaicDepth(uv) >= 1.0e5 ? 1.0 : 0.0", "The sky: every pixel where no block or entity was hit (sun, moon, stars, the game's clouds)."),
-        new Part("partWater", "Water", "step(0.001, mosaicWaterDepth(uv))", "Water surfaces and what is seen through them."),
-        new Part("partLava", "Lava", "step(0.001, mosaicLavaDepth(uv))", "Lava surfaces."),
+        new Part("partWater", "Water", "(mosaicHitMaterial(uv) == 1.0 ? 1.0 : (throughSurface > 0.5 ? step(0.001, mosaicWaterDepth(uv)) : 0.0))",
+            "Water surfaces (throughSurface 1 also finds water the depth does not stop at - slower: a march per pixel)."),
+        new Part("partLava", "Lava", "(mosaicHitMaterial(uv) == 2.0 ? 1.0 : (throughSurface > 0.5 ? step(0.001, mosaicLavaDepth(uv)) : 0.0))",
+            "Lava surfaces (throughSurface 1: a march per pixel, slower)."),
         new Part("partLeaves", "Leaves", "mosaicHitMaterial(uv) == 5.0 ? 1.0 : 0.0", "Leaves of every tree."),
         new Part("partPlants", "Plants and flowers", "mosaicHitMaterial(uv) == 6.0 ? 1.0 : 0.0", "Grass, ferns, flowers, crops, vines, cactus, bamboo."),
         new Part("partStone", "Stone and ore", "mosaicHitMaterial(uv) == 3.0 ? 1.0 : 0.0", "Stone, deepslate, ores, bricks, terracotta."),
@@ -1007,14 +1009,17 @@ public final class MosaicEffects {
             "Every block of the world (terrain, buildings, water and lava), the far land beyond maxDistance (the reach of the world volume) included."),
         new Part("partNotBlocks", "Entities, particles and hand", "(mosaicDepth(uv) < 1.0e5 && mosaicDepth(uv) < maxDistance && mosaicHitMaterial(uv) == 0.0) ? 1.0 : 0.0",
             "What is in front of the camera but is not a block: mobs, players, items, particles, the hand (within maxDistance, the reach of the world volume)."),
-        new Part("partUnderwater", "Underwater view", "mosaicUnderwater()", "The whole picture while the camera is under water."));
+        new Part("partUnderwater", "Underwater view", "mosaicUnderwater()", "The whole picture while the camera is under water."),
+        new Part("partClouds", "Clouds", "(mosaicDepth(uv) < 1.0e5 && mosaicWorldPos(uv).y > cloudHeight - 0.6 && mosaicWorldPos(uv).y < cloudHeight + cloudThickness + 0.6 && mosaicHitMaterial(uv) < 1.0) ? 1.0 : 0.0",
+            "The game's clouds: what is seen at the cloud layer's height that is not a block (cloudHeight 192.33 and cloudThickness 4 like the game)."));
 
     static {
         for (Part p : PARTS) {
-            boolean dist = p.mask().contains("maxDistance");
+            boolean dist = p.mask().contains("maxDistance"), clouds = p.mask().contains("cloudHeight"), through = p.mask().contains("throughSurface");
+            String extra = (dist ? ", float maxDistance = 48" : "") + (clouds ? ", float cloudHeight = 192.33, float cloudThickness = 4" : "")
+                + (through ? ", float throughSurface = 0" : "");
             add("Minecraft parts", "vec4 " + p.name() + "(vec4 color, vec2 uv, vec4 look = vec4(0.0, 0.0, 0.0, 1.0), float lookAmount = 0, vec3 tint = vec3(1.0, 1.0, 1.0),"
-                    + " float brightness = 1, float saturation = 1, float contrast = 1, float contrastPivot = 0.5, float strength = 1"
-                    + (dist ? ", float maxDistance = 48" : "") + ")",
+                    + " float brightness = 1, float saturation = 1, float contrast = 1, float contrastPivot = 0.5, float strength = 1" + extra + ")",
                 p.label(), p.help() + " Wire your shader for this part into look and set lookAmount to 1, or adjust it with tint,"
                     + " brightness, saturation and contrast; strength fades the change.", """
                 float m = clamp(%s, 0.0, 1.0) * strength;
@@ -1024,7 +1029,7 @@ public final class MosaicEffects {
                 c = mix(vec3(l), c, saturation);
                 c = (c - vec3(contrastPivot)) * contrast + vec3(contrastPivot);
                 return vec4(mix(color.rgb, max(c, vec3(0.0)), m), color.a);""".formatted(p.mask()));
-            add("Minecraft parts", "float " + p.name() + "Mask(vec2 uv" + (dist ? ", float maxDistance = 48" : "") + ")", p.label() + " (mask)",
+            add("Minecraft parts", "float " + p.name() + "Mask(vec2 uv" + extra + ")", p.label() + " (mask)",
                 "1 where the pixel shows " + p.label().toLowerCase(java.util.Locale.ROOT) + ", 0 elsewhere: to mix your own nodes by part.",
                 "return clamp(" + p.mask() + ", 0.0, 1.0);");
         }
@@ -1073,7 +1078,10 @@ public final class MosaicEffects {
         look("partNotBlocks", "Highlight mobs", "brightness", v(1.25), "saturation", v(1.2)),
         look("partNotBlocks", "Silhouettes", "brightness", v(0.15), "saturation", v(0.0)),
         look("partUnderwater", "Clear", "tint", v(0.85, 1.0, 1.05), "contrast", v(1.1)),
-        look("partUnderwater", "Deep murk", "tint", v(0.5, 0.7, 0.75), "brightness", v(0.7)));
+        look("partUnderwater", "Deep murk", "tint", v(0.5, 0.7, 0.75), "brightness", v(0.7)),
+        look("partClouds", "Sunset clouds", "tint", v(1.25, 0.82, 0.62), "saturation", v(1.2)),
+        look("partClouds", "Storm", "brightness", v(0.55), "saturation", v(0.4), "contrast", v(1.15)),
+        look("partClouds", "Pastel", "tint", v(1.0, 0.9, 1.05), "contrast", v(0.85)));
 
     /** The looks of one part. */
     public static List<PartLook> looksOf(String part) { return PART_LOOKS.stream().filter(l -> l.part().equals(part)).toList(); }
