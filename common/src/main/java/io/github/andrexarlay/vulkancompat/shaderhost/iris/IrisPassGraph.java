@@ -240,7 +240,7 @@ public final class IrisPassGraph {
             case OVERWORLD -> "world0";
             case "minecraft:the_nether" -> "world-1";
             case "minecraft:the_end" -> "world1";
-            default -> null;
+            case null, default -> null;
         };
         return classic == null ? "" : programFolder(report, classic);
     }
@@ -703,15 +703,18 @@ public final class IrisPassGraph {
     public record FullResult(boolean success, ShaderHostStatus status, List<FullPass> passes, List<String> skipped) {}
 
     public static FullResult build(PackSource src, PackReport report, IrisPackSettings settings) throws IOException {
-        return build(src, report, settings, "minecraft:overworld");
+        return build(src, report, settings, OVERWORLD);
     }
 
     /**
-     * Builds the raster-core graph for one world dimension: dimension-folder programs override root programs per name,
-     * pack options disable programs, and anything outside the raster core (compute/geometry/RT/SSBO/custom images) is
-     * refused by name. Compiles via slangc's GLSL frontend when available, shaderc otherwise.
+     * Builds the raster-core graph for the program folder selected by Iris's dimension rules.
      */
     public static FullResult build(PackSource src, PackReport report, IrisPackSettings settings, String worldDimension) throws IOException {
+        return buildRasterFolder(src, report, settings, folderFor(report, worldDimension));
+    }
+
+    /** Builds one complete program set, identified by its folder in the pack. */
+    public static FullResult buildRasterFolder(PackSource src, PackReport report, IrisPackSettings settings, String folder) throws IOException {
         Objects.requireNonNull(src, "src");
         Objects.requireNonNull(report, "report");
         Objects.requireNonNull(settings, "settings");
@@ -737,21 +740,14 @@ public final class IrisPassGraph {
                 "pack " + report.name() + " has unsupported features: " + String.join("; ", unsupported)), List.of(), List.of());
         }
 
-        String folder = settings.dimensionFolder(worldDimension);
-        SortedMap<String, Set<ProgramName.Stage>> root = report.dimensions().getOrDefault("", new java.util.TreeMap<>());
-        SortedMap<String, Set<ProgramName.Stage>> dim = folder.isEmpty()
-            ? new java.util.TreeMap<>() : report.dimensions().getOrDefault(folder, new java.util.TreeMap<>());
+        SortedMap<String, Set<ProgramName.Stage>> programs = programsIn(report, folder);
 
         List<String> skipped = new ArrayList<>(optionalNotes);
         List<String> ordered = new ArrayList<>();
         Map<String, ProgramName.Family> families = new LinkedHashMap<>();
-        Map<String, String> programFolder = new LinkedHashMap<>();
-        TreeSet<String> allNames = new TreeSet<>(root.keySet());
-        allNames.addAll(dim.keySet());
-        List<String> names = new ArrayList<>(allNames);
-        for (String prog : names) {
-            boolean fromDim = dim.containsKey(prog);
-            Set<ProgramName.Stage> stages = fromDim ? dim.get(prog) : root.get(prog);
+        for (var program : programs.entrySet()) {
+            String prog = program.getKey();
+            Set<ProgramName.Stage> stages = program.getValue();
             ProgramName pn = null;
             for (ProgramName.Stage st : stages) {
                 pn = ProgramName.classify(prog + "." + st.ext);
@@ -762,7 +758,7 @@ public final class IrisPassGraph {
                 continue;
             }
             boolean enabled = settings.isProgramEnabled(prog)
-                && settings.isProgramEnabled(fromDim ? folder : "", prog) && settings.isProgramEnabled("", prog);
+                && settings.isProgramEnabled(folder, prog) && settings.isProgramEnabled("", prog);
             if (!enabled) {
                 skipped.add(prog + " (disabled by pack options)");
                 continue;
@@ -787,7 +783,6 @@ public final class IrisPassGraph {
                 continue;
             }
             families.put(prog, family);
-            programFolder.put(prog, fromDim ? folder : "");
             ordered.add(prog);
         }
         if (!unsupported.isEmpty()) {
@@ -829,7 +824,7 @@ public final class IrisPassGraph {
         int orderIndex = 0;
         for (String prog : ordered) {
             ProgramName.Family family = families.get(prog);
-            String base = report.shadersRoot() + (programFolder.get(prog).isEmpty() ? "" : programFolder.get(prog) + "/") + prog;
+            String base = report.shadersRoot() + (folder.isEmpty() ? "" : folder + "/") + prog;
             String fshPath = base + ".fsh";
             String vshPath = base + ".vsh";
             String expandedFsh;

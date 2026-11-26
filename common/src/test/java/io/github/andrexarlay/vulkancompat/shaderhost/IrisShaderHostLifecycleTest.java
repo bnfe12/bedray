@@ -158,6 +158,31 @@ class IrisShaderHostLifecycleTest {
     }
 
     @Test
+    void rasterPicksTheWholeProgramSetForEachDimension() throws IOException {
+        System.clearProperty("bedray.iris.post");
+        String finalShader = "#version 120\nvoid main() { gl_FragColor = vec4(1.0); }\n";
+        writeZip("dimensions.zip",
+            "shaders/dimension.properties", "dimension.day=minecraft:overworld *\ndimension.night=minecraft:the_nether\ndimension.broken=minecraft:the_end\n",
+            "shaders/final.fsh", "invalid root shader that must not be selected\n",
+            "shaders/day/final.fsh", finalShader,
+            "shaders/night/composite.fsh", finalShader,
+            "shaders/night/final.fsh", finalShader,
+            "shaders/broken/final.fsh", "#version 120\nvoid main() { missingFunction(); }\n");
+        writeIrisProperties("enableShaders=true\nshaderPack=dimensions.zip\n");
+        assertEquals(ShaderHostState.READY, host.probe(ShaderHostContext.beforeDevice(gameDir)).state());
+
+        var day = host.activeFullGraph();
+        assertNotNull(day);
+        assertEquals("shaders/day/final.fsh", day.passes().getFirst().fragmentPath());
+        assertTrue(host.selectDimension("minecraft:the_nether"));
+        assertEquals(2, host.activeFullGraph().passes().size());
+        assertTrue(host.selectDimension("minecraft:the_end"));
+        assertNull(host.activeFullGraph());
+        assertTrue(host.selectDimension("example:other"));
+        assertSame(day, host.activeFullGraph());
+    }
+
+    @Test
     void teardownClearsActiveGraphAndLastReport() throws IOException {
         Path tinySrc = findTinyTestpack();
         Path dest = gameDir.resolve("shaderpacks").resolve("tiny-testpack");

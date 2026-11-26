@@ -39,8 +39,8 @@ public final class IrisShaderHost implements ShaderHost {
     /** Compiled graph per program folder ({@code ""} = root); a pack with world folders has one per used folder. */
     private volatile Map<String, IrisPassGraph> graphs = Map.of();
     private volatile String activeFolder = "";
-    /** Raster-core graph (shadow -> gbuffers -> deferred -> composite -> final) when the pack builds one, else null. */
-    private volatile IrisPassGraph.FullResult activeFullGraph;
+    /** Compiled raster-core graphs, keyed by the same program folders as the post host. */
+    private volatile Map<String, IrisPassGraph.FullResult> fullGraphs = Map.of();
     /** Pack settings backing {@link #activeFullGraph()} (targets, custom textures, expression uniforms), else null. */
     private volatile IrisPackSettings activeSettings;
     private volatile ShaderHostStatus lastStatus;
@@ -75,7 +75,7 @@ public final class IrisShaderHost implements ShaderHost {
      * forward executor uses it; null when probe was not READY or after teardown.
      */
     public IrisPassGraph.FullResult activeFullGraph() {
-        return activeFullGraph;
+        return fullGraphs.get(activeFolder);
     }
 
     /**
@@ -109,7 +109,7 @@ public final class IrisShaderHost implements ShaderHost {
         if (lastStatus != null) {
             return lastStatus.state();
         }
-        return (activeGraph() != null || activeFullGraph != null) ? ShaderHostState.READY : ShaderHostState.NOT_INSTALLED;
+        return (activeGraph() != null || activeFullGraph() != null) ? ShaderHostState.READY : ShaderHostState.NOT_INSTALLED;
     }
 
     public void setStatusForTesting(ShaderHostStatus status) {
@@ -122,14 +122,14 @@ public final class IrisShaderHost implements ShaderHost {
     }
 
     public void setActiveFullGraphForTesting(IrisPassGraph.FullResult full) {
-        this.activeFullGraph = full;
+        this.fullGraphs = full == null ? Map.of() : Map.of(activeFolder, full);
     }
 
     /** Releases the compiled pass graphs and cached probe state. */
     public void teardown() {
         graphs = Map.of();
         activeFolder = "";
-        activeFullGraph = null;
+        fullGraphs = Map.of();
         activeSettings = null;
         lastReport = null;
         lastStatus = null;
@@ -140,7 +140,7 @@ public final class IrisShaderHost implements ShaderHost {
         try { lastStatus = doProbe(ctx); }
         catch (RuntimeException | LinkageError error) {
             graphs = Map.of();
-            activeFullGraph = null;
+            fullGraphs = Map.of();
             activeSettings = null;
             lastStatus = status(ShaderHostState.COMPILE_FAILED, "Shader host initialization failed: " + error.getMessage());
         }
@@ -151,7 +151,7 @@ public final class IrisShaderHost implements ShaderHost {
         lastReport = null;
         graphs = Map.of();
         activeFolder = "";
-        activeFullGraph = null;
+        fullGraphs = Map.of();
         activeSettings = null;
         Optional<String> choice;
         try {
@@ -189,12 +189,8 @@ public final class IrisShaderHost implements ShaderHost {
 
         // Raster core first: the primary path for shader_host=iris. Its build is self-validating and accepts shadow,
         // gbuffers, deferred, composite and final, so it must not be gated by the composite-only validate() below.
-        IrisPassGraph.FullResult full = buildFullGraph(pack, report);
-        if (full.success()) {
-            activeFullGraph = full;
-        }
-        String rasterReady = "pack " + report.name() + " (" + full.passes().size() + " passes, raster core) ready; in-game execution is not verified"
-            + (full.skipped().isEmpty() ? "" : "; skipped: " + String.join("; ", full.skipped()));
+        activeFolder = IrisPassGraph.folderFor(report, IrisPassGraph.OVERWORLD);
+        ShaderHostStatus raster = buildFullGraphs(pack, report);
 
         // The composite post host is opt-in. When enabled it builds per-dimension fullscreen graphs and its READY message
         // is the host status; the raster core (when present) still drives the forward executor.
@@ -203,40 +199,47 @@ public final class IrisShaderHost implements ShaderHost {
             if (postStatus.state() == ShaderHostState.READY) {
                 return postStatus;
             }
-            return full.success() ? status(ShaderHostState.READY, rasterReady) : postStatus;
+            return raster.state() == ShaderHostState.READY ? raster : postStatus;
         }
-        return full.success() ? status(ShaderHostState.READY, rasterReady) : full.status();
+        return raster;
     }
 
-    /**
-     * Builds the raster-core graph. Always returns a {@link IrisPassGraph.FullResult}; on success {@link #activeSettings}
-     * is populated, on failure it is cleared and the result carries the honest status. Never throws.
-     */
-    private IrisPassGraph.FullResult buildFullGraph(Path pack, PackReport report) {
+    /** Compiles each reachable program set once so dimension changes only select a graph. */
+    private ShaderHostStatus buildFullGraphs(Path pack, PackReport report) {
         try (PackSource src = PackSource.open(pack, ScanLimits.defaults())) {
             IrisPackSettings settings = IrisPackSettings.parse(src, report);
-            IrisPassGraph.FullResult full = IrisPassGraph.build(src, report, settings);
-            if (full.success()) {
-                activeSettings = settings;
-                LOGGER.info("[VKB-SHADERHOST] raster core ready for pack {} ({} passes, {} skipped)",
-                    report.name(), full.passes().size(), full.skipped().size());
-            } else {
-                activeSettings = null;
-                LOGGER.warn("[VKB-SHADERHOST] raster core unavailable for pack {}: {}", report.name(), full.status().detail());
+            Map<String, IrisPassGraph.FullResult> built = new LinkedHashMap<>();
+            List<String> folders = new ArrayList<>(IrisPassGraph.usedFolders(report));
+            folders.remove(activeFolder);
+            folders.addFirst(activeFolder);
+            Map<String, ShaderHostStatus> failures = new LinkedHashMap<>();
+            for (String folder : folders) {
+                try {
+                    IrisPassGraph.FullResult full = IrisPassGraph.buildRasterFolder(src, report, settings, folder);
+                    if (full.success()) {
+                        built.put(folder, full);
+                        LOGGER.info("[VKB-SHADERHOST] raster core ready for pack {} in {} ({} passes, {} skipped)",
+                            report.name(), folderLabel(folder), full.passes().size(), full.skipped().size());
+                    } else {
+                        failures.put(folder, full.status());
+                    }
+                } catch (IOException error) {
+                    failures.put(folder, status(ShaderHostState.UNSUPPORTED_PACK_FEATURES, error.getMessage()));
+                }
             }
-            return full;
+            failures.forEach((folder, failure) -> LOGGER.warn("[VKB-SHADERHOST] raster core unavailable for pack {} in {}: {}",
+                report.name(), folderLabel(folder), failure.detail()));
+            if (built.isEmpty()) {
+                return failures.get(activeFolder);
+            }
+            activeSettings = settings;
+            fullGraphs = Map.copyOf(built);
+            return status(ShaderHostState.READY,
+                "pack " + report.name() + " raster core compiled in " + built.entrySet().stream()
+                    .map(entry -> folderLabel(entry.getKey()) + " (" + entry.getValue().passes().size() + " passes)").toList()
+                    + (failures.isEmpty() ? "" : "; unavailable: " + failures.keySet().stream().map(IrisShaderHost::folderLabel).toList()));
         } catch (IOException e) {
-            activeSettings = null;
-            LOGGER.warn("[VKB-SHADERHOST] raster core build failed for pack {}: {}", report.name(), e.toString());
-            return new IrisPassGraph.FullResult(false,
-                status(ShaderHostState.UNSUPPORTED_PACK_FEATURES, "pack refused while building raster core: " + e.getMessage()),
-                List.of(), List.of());
-        } catch (RuntimeException e) {
-            activeSettings = null;
-            LOGGER.warn("[VKB-SHADERHOST] raster core build failed for pack {}: {}", report.name(), e.toString());
-            return new IrisPassGraph.FullResult(false,
-                status(ShaderHostState.COMPILE_FAILED, "raster core build failed: " + e.getMessage()),
-                List.of(), List.of());
+            return status(ShaderHostState.UNSUPPORTED_PACK_FEATURES, "pack refused while building raster core: " + e.getMessage());
         }
     }
 

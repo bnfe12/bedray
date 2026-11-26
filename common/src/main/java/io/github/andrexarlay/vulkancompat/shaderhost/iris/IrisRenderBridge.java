@@ -11,6 +11,7 @@ import io.github.andrexarlay.vulkancompat.rtx.framegen.FrameGenSettings;
 import io.github.andrexarlay.vulkancompat.rtx.upscaler.TemporalUpscaler;
 import io.github.andrexarlay.vulkancompat.rtx.upscaler.VkBarriers;
 import io.github.andrexarlay.vulkancompat.shaderhost.ShaderHostKind;
+import io.github.andrexarlay.vulkancompat.shaderhost.ShaderHostSelector;
 import io.github.andrexarlay.vulkancompat.shaderhost.ShaderHosts;
 import io.github.andrexarlay.vulkancompat.shaderhost.glsl.IrisUniforms;
 import io.github.andrexarlay.vulkancompat.rtx.frame.WorldFrame;
@@ -491,6 +492,7 @@ public final class IrisRenderBridge {
     /** Target whose views the owned graph borrows; null means unknown, so any target closing retires. */
     private static RenderTarget ownedTarget;
     private static Object worldIdentity;
+    private static ShaderHostSelector.Selection frameSelection;
     private static boolean failed, cleanupBroken;
     private static String runtimeStatus = "Experimental post host disabled";
 
@@ -509,11 +511,12 @@ public final class IrisRenderBridge {
         if (worldChanged || world == null || !Boolean.getBoolean("bedray.iris.post") || !irisActive) {
             retire();
         }
-        if (worldChanged) {
+        if (worldChanged || frameSelection != selection) {
             worldIdentity = world;
+            frameSelection = selection;
             // A dimension change always arrives as a new client level, so the resources above are already retired;
             // here the host switches to the program folder Iris uses for that dimension (world0, world-1, ...).
-            if (world instanceof net.minecraft.world.level.Level level) {
+            if (irisActive && world instanceof net.minecraft.world.level.Level level) {
                 var host = ShaderHosts.iris();
                 if (host != null) host.selectDimension(level.dimension().identifier().toString());
             }
