@@ -185,6 +185,11 @@ public final class RtMemory {
 
     /** Device-local single-mip 2D image with a colour view; the caller transitions it (it is created UNDEFINED). */
     public Img createImage(String what, int width, int height, int format, int usage) {
+        return createImage(what, width, height, format, usage, VK10.VK_IMAGE_ASPECT_COLOR_BIT);
+    }
+
+    /** Device-local single-mip 2D image with the caller's view aspect; starts in UNDEFINED. */
+    public Img createImage(String what, int width, int height, int format, int usage, int aspectMask) {
         try (MemoryStack stack = MemoryStack.stackPush()) {
             VkImageCreateInfo info = VkImageCreateInfo.calloc(stack).sType$Default()
                 .imageType(VK10.VK_IMAGE_TYPE_2D).format(format)
@@ -220,7 +225,7 @@ public final class RtMemory {
             }
             VkImageViewCreateInfo viewInfo = VkImageViewCreateInfo.calloc(stack).sType$Default()
                 .image(image).viewType(VK10.VK_IMAGE_VIEW_TYPE_2D).format(format);
-            viewInfo.subresourceRange().aspectMask(VK10.VK_IMAGE_ASPECT_COLOR_BIT)
+            viewInfo.subresourceRange().aspectMask(aspectMask)
                 .baseMipLevel(0).levelCount(1).baseArrayLayer(0).layerCount(1);
             LongBuffer pView = stack.mallocLong(1);
             err = VK10.vkCreateImageView(device, viewInfo, null, pView);

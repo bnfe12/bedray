@@ -504,11 +504,12 @@ public final class IrisForwardExecutor implements AutoCloseable {
         int depthUsage = VK10.VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT | VK10.VK_IMAGE_USAGE_SAMPLED_BIT;
         depth = new RtMemory.Img[targets.depths().size()];
         for (int i = 0; i < depth.length; i++) {
-            depth[i] = memory.createImage("iris_depthtex" + i, width, height, D32, depthUsage);
+            depth[i] = memory.createImage("iris_depthtex" + i, width, height, D32, depthUsage, VK10.VK_IMAGE_ASPECT_DEPTH_BIT);
         }
         shadowDepth = new RtMemory.Img[targets.shadowDepths().size()];
         for (int i = 0; i < shadowDepth.length; i++) {
-            shadowDepth[i] = memory.createImage("iris_shadowtex" + i, SHADOW_SIZE, SHADOW_SIZE, D32, depthUsage);
+            shadowDepth[i] = memory.createImage("iris_shadowtex" + i, SHADOW_SIZE, SHADOW_SIZE, D32, depthUsage,
+                VK10.VK_IMAGE_ASPECT_DEPTH_BIT);
         }
         shadowColor = new RtMemory.Img[targets.shadowColors().size()];
         for (int i = 0; i < shadowColor.length; i++) {
@@ -622,23 +623,23 @@ public final class IrisForwardExecutor implements AutoCloseable {
             extra.putAll(expressions.evaluate(ctx, in.frameTime()));
         }
 
-        try (MemoryStack stack = MemoryStack.stackPush()) {
-            if (!imagesInitialized) {
+        if (!imagesInitialized) {
+            try (MemoryStack stack = MemoryStack.stackPush()) {
                 transitionAll(cmd);
                 uploadWhite(cmd, stack);
                 uploadCustomTextures(cmd, stack);
-                imagesInitialized = true;
             }
-            List<IrisPassGraph.FullPass> passes = graph.passes();
-            for (int i = 0; i < passes.size(); i++) {
+            imagesInitialized = true;
+        }
+
+        List<IrisPassGraph.FullPass> passes = graph.passes();
+        boolean firstGeometry = true;
+        for (int i = 0; i < passes.size(); i++) {
+            try (MemoryStack stack = MemoryStack.stackPush()) {
                 IrisPassGraph.FullPass pass = passes.get(i);
                 fillUbo(slot, i, pass, baseUniforms, extra);
+                // Each pass owns its descriptor set. Snapshot target banks after the previous pass flipped them.
                 updateDescriptors(stack, slot, i, pass, in);
-            }
-
-            boolean firstGeometry = true;
-            for (int i = 0; i < passes.size(); i++) {
-                IrisPassGraph.FullPass pass = passes.get(i);
                 Long pipe = pipelines.get(pass.name());
                 if (pipe == null) {
                     throw new IllegalStateException("no pipeline for " + pass.name());

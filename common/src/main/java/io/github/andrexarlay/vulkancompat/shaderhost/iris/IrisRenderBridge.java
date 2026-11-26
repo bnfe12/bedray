@@ -342,19 +342,19 @@ public final class IrisRenderBridge {
         CameraRenderState camera, LevelRenderState levelState, float frameTimeCounter, int frameCounter,
         float near, float far, float frameTime
     ) {
-        IrisForwardExecutor exec = getOrCreateForwardExecutor(cmd, host, full);
-        if (exec == null) {
-            return RenderOutcome.FAILED;
-        }
         try {
-            IrisForwardExecutor.FrameInputs in = buildForwardInputs(engineColorImage, engineColorView, depthView,
-                width, height, camera, levelState, frameTimeCounter, frameCounter, near, far, frameTime);
-            // No gbuffers geometry this frame (capture warmup): leave the engine image untouched and retry next frame.
-            // This is a graceful skip, NOT a failure — disabling the host here would permanently latch native fallback
-            // on the first empty frame, which is why the forward path was never observed in-game.
-            if (!IrisForwardExecutor.frameIsCoherent(full.passes(), in.meshes().keySet())) {
+            EntityGeometryFrame entityFrame = RtEntityGeometryManager.getInstance().getCurrentFrame();
+            Map<String, IrisGeometrySource.Mesh> meshes =
+                frameGeometry.build(camera.pos.x, camera.pos.y, camera.pos.z, entityFrame);
+            if (!IrisForwardExecutor.frameIsCoherent(full.passes(), meshes.keySet())) {
                 return RenderOutcome.SKIPPED;
             }
+            IrisForwardExecutor exec = getOrCreateForwardExecutor(cmd, host, full);
+            if (exec == null) {
+                return RenderOutcome.FAILED;
+            }
+            IrisForwardExecutor.FrameInputs in = buildForwardInputs(meshes, engineColorImage, engineColorView, depthView,
+                width, height, camera, levelState, frameTimeCounter, frameCounter, near, far, frameTime);
             return exec.record(cmd, in) ? RenderOutcome.RECORDED : RenderOutcome.FAILED;
         } catch (Throwable t) {
             LOGGER.error("[IrisRenderBridge] Exception during IrisForwardExecutor.record\n{}", LogPaths.stack(t));
@@ -392,14 +392,10 @@ public final class IrisRenderBridge {
     }
 
     private static IrisForwardExecutor.FrameInputs buildForwardInputs(
-        long engineColorImage, long engineColorView, long depthView, int width, int height,
+        Map<String, IrisGeometrySource.Mesh> meshes, long engineColorImage, long engineColorView, long depthView, int width, int height,
         CameraRenderState camera, LevelRenderState levelState, float frameTimeCounter, int frameCounter,
         float near, float far, float frameTime
     ) {
-        EntityGeometryFrame entityFrame = RtEntityGeometryManager.getInstance().getCurrentFrame();
-        Map<String, IrisGeometrySource.Mesh> meshes =
-            frameGeometry.build(camera.pos.x, camera.pos.y, camera.pos.z, entityFrame);
-
         float[] modelView = new float[16];
         camera.viewRotationMatrix.get(modelView);
         float[] projection = new float[16];
