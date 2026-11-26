@@ -16,6 +16,17 @@ public final class IrisGeometrySource {
 
     private IrisGeometrySource() {}
 
+    static Mesh withoutIndices(Mesh mesh, int first, int count) {
+        if (first < 0 || count < 0 || first > mesh.indices().length || count > mesh.indices().length - first) {
+            throw new IllegalArgumentException("Entity index range is outside the captured mesh");
+        }
+        int[] original = mesh.indices();
+        int[] result = new int[original.length - count];
+        System.arraycopy(original, 0, result, 0, first);
+        System.arraycopy(original, first + count, result, first, original.length - first - count);
+        return new Mesh(mesh.vertices(), result, mesh.strideFloats());
+    }
+
     public static Mesh buildTerrain(DecodedSection section, int pass) {
         int start = section.passQuadStart(pass);
         int count = section.quadsInPass(pass);

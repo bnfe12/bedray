@@ -656,6 +656,15 @@ public final class EntityCaptureManager {
         return selfAvatarTriStart;
     }
 
+    /** The first-person avatar captured for indirect rays, expressed in the published frame's index buffer. */
+    public record IndexRange(int firstIndex, int indexCount) {}
+
+    public synchronized IndexRange selfAvatarIndices(EntityGeometryFrame frame) {
+        if (open || frame.frameId() != currentFrameId || frame.geometryGeneration() != geometryGeneration
+            || selfAvatarTriCount == 0) return null;
+        return new IndexRange(selfAvatarTriStart * 3, selfAvatarTriCount * 3);
+    }
+
     /** Triangles of the local player's captured body this frame (0 when it was not captured). */
     public synchronized int selfAvatarTriCount() {
         return selfAvatarTriCount;

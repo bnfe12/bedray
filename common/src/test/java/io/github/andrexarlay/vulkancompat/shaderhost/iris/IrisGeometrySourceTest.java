@@ -2,6 +2,7 @@ package io.github.andrexarlay.vulkancompat.shaderhost.iris;
 
 import org.junit.jupiter.api.Test;
 
+import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 
 class IrisGeometrySourceTest {
@@ -57,6 +58,16 @@ class IrisGeometrySourceTest {
         assertEquals(1000f / 65535f, v[9], 1e-6);
         assertEquals(2000f / 65535f, v[10], 1e-6);
         assertEquals(1f, v[12]); // normal y
+    }
+
+    @Test
+    void avatarIndicesCanBeOmittedWithoutChangingTheShadowMesh() {
+        int[] indices = {0, 1, 2, 3, 4, 5, 6, 7, 8};
+        var captured = new IrisGeometrySource.Mesh(new float[9 * IrisGeometrySource.STRIDE_FLOATS], indices,
+            IrisGeometrySource.STRIDE_FLOATS);
+        var visible = IrisGeometrySource.withoutIndices(captured, 3, 3);
+        assertArrayEquals(new int[]{0, 1, 2, 6, 7, 8}, visible.indices());
+        assertArrayEquals(new int[]{0, 1, 2, 3, 4, 5, 6, 7, 8}, captured.indices());
     }
 
     @Test

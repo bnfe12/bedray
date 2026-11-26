@@ -1027,12 +1027,10 @@ public final class IrisForwardExecutor implements AutoCloseable {
             .renderArea(ra -> ra.extent().set(SHADOW_SIZE, SHADOW_SIZE)).layerCount(1)
             .pColorAttachments(color).pDepthAttachment(depthAtt);
         beginRendering(cmd, ri);
-        for (String key : List.of("terrain", "entities")) {
-            GpuMesh mesh = meshes.get(key);
-            if (mesh != null) {
-                drawMesh(cmd, stack, mesh);
-            }
-        }
+        GpuMesh terrain = meshes.get("terrain");
+        if (terrain != null) drawMesh(cmd, stack, terrain);
+        GpuMesh entities = meshes.getOrDefault("shadowEntities", meshes.get("entities"));
+        if (entities != null) drawMesh(cmd, stack, entities);
         endRendering(cmd);
     }
 

@@ -1,5 +1,6 @@
 package io.github.andrexarlay.vulkancompat.shaderhost.iris;
 
+import io.github.andrexarlay.vulkancompat.rt.entity.EntityCaptureManager;
 import io.github.andrexarlay.vulkancompat.rt.entity.EntityGeometryFrame;
 import io.github.andrexarlay.vulkancompat.rt.sodium.DecodedSection;
 import io.github.andrexarlay.vulkancompat.rt.sodium.SectionGeometryRegistry;
@@ -56,7 +57,14 @@ public final class IrisFrameGeometry {
         }
         if (entityFrame != null && entityFrame.vertexData() != null && entityFrame.indexData() != null
             && entityFrame.totalVertices() > 0 && entityFrame.totalIndices() >= 3) {
-            out.put("entities", IrisGeometrySource.buildEntities(entityFrame.vertexData(), entityFrame.indexData()));
+            var entities = IrisGeometrySource.buildEntities(entityFrame.vertexData(), entityFrame.indexData());
+            var self = EntityCaptureManager.getInstance().selfAvatarIndices(entityFrame);
+            if (self != null) {
+                // The hidden first-person avatar can cast a shadow without blocking the main camera.
+                out.put("shadowEntities", entities);
+                entities = IrisGeometrySource.withoutIndices(entities, self.firstIndex(), self.indexCount());
+            }
+            if (entities.indices().length > 0) out.put("entities", entities);
         }
         return out;
     }
