@@ -104,7 +104,7 @@ final class StudioLibrary {
     /** Every client jar found, version -> jar (launchers, the official launcher, build caches, the chosen jar). */
     static Map<String, Path> allJars() {
         Map<String, Path> found = new LinkedHashMap<>();
-        String custom = StudioUi.settings.vanillaJar;
+        String custom = StudioUi.settings == null ? null : StudioUi.settings.vanillaJar;
         if (custom != null && !custom.isBlank() && Files.isRegularFile(Path.of(custom)))
             found.put(versionIn(Path.of(custom).getFileName().toString(), "chosen"), Path.of(custom));
         List<Path> versionRoots = new ArrayList<>();
