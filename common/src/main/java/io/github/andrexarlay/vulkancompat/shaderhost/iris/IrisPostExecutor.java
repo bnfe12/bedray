@@ -570,7 +570,7 @@ public final class IrisPostExecutor implements AutoCloseable {
     }
 
     /** Regenerates levels 1..n-1 from level 0 with linear blits (glGenerateMipmap equivalent). */
-    private static void generateMips(VkCommandBuffer cmd, IrisImage image) {
+    static void generateMips(VkCommandBuffer cmd, IrisImage image) {
         if (image.levels <= 1) return;
         try (MemoryStack stack = MemoryStack.stackPush()) {
             var blit = VkImageBlit.calloc(1, stack);

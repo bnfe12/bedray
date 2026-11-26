@@ -62,6 +62,36 @@ class IrisGbGlslTranslatorTest {
     }
 
     @Test
+    void legacyFogAndMatrixVaryingsDoNotOverlap() {
+        String vs = """
+            #version 120
+            varying mat3 basis;
+            varying vec2 uv;
+            void main() {
+                basis = mat3(1.0);
+                uv = vec2(0.0);
+                gl_FogFragCoord = 1.0;
+                gl_Position = ftransform();
+            }
+            """;
+        String fs = """
+            #version 120
+            uniform float unusedExtensionUniform;
+            varying mat3 basis;
+            varying vec2 uv;
+            void main() { gl_FragColor = vec4(basis[0] * gl_FogFragCoord + vec3(uv, 0.0), 1.0); }
+            """;
+        var vertex = IrisGbGlslTranslator.translate(vs, IrisGlslTranslator.Stage.VERTEX, new LinkedHashMap<>(), "fog.vsh");
+        var fragment = IrisGbGlslTranslator.translate(fs, IrisGlslTranslator.Stage.FRAGMENT, vertex.varyings(), "fog.fsh");
+        assertEquals(0, vertex.varyings().get("basis"));
+        assertEquals(3, vertex.varyings().get("uv"));
+        assertEquals(4, vertex.varyings().get("vkb_FogFragCoord"));
+        assertTrue(vertex.unsupported().isEmpty(), vertex.unsupported().toString());
+        assertTrue(fragment.unsupported().isEmpty(), fragment.unsupported().toString());
+        assertTrue(fragment.source().contains("layout(location = 4) in float vkb_FogFragCoord"));
+    }
+
+    @Test
     void unknownUniformNamedUnsupported() {
         String fs = """
             #version 120

@@ -648,7 +648,7 @@ public final class IrisPassGraph {
         ByteBuffer fragmentSpirv
     ) {
         public boolean fullscreen() {
-            return family == ProgramName.Family.DEFERRED || family == ProgramName.Family.COMPOSITE || family == ProgramName.Family.FINAL;
+            return isRasterFullscreen(family);
         }
 
         public List<Integer> drawBuffers() {
@@ -752,12 +752,11 @@ public final class IrisPassGraph {
                 continue;
             }
             ProgramName.Family family = pn.family();
-            if (family == ProgramName.Family.DISTANT_HORIZONS) {
-                skipped.add(prog + " (Distant Horizons integration not provided)");
+            if (family == ProgramName.Family.DISTANT_HORIZONS || family == ProgramName.Family.COLORWHEEL) {
+                skipped.add(prog + " (optional " + family + " integration not provided)");
                 continue;
             }
-            if (family != ProgramName.Family.SHADOW && family != ProgramName.Family.GBUFFERS && family != ProgramName.Family.DEFERRED
-                && family != ProgramName.Family.COMPOSITE && family != ProgramName.Family.FINAL) {
+            if (family != ProgramName.Family.SHADOW && family != ProgramName.Family.GBUFFERS && !isRasterFullscreen(family)) {
                 unsupported.add(prog + " (" + family + " is outside the raster core)");
                 continue;
             }
@@ -779,9 +778,10 @@ public final class IrisPassGraph {
         }
 
         ordered.sort((a, b) -> {
-            int fa = familyRank(families.get(a));
-            int fb = familyRank(families.get(b));
+            int fa = rasterRank(a, families.get(a));
+            int fb = rasterRank(b, families.get(b));
             if (fa != fb) return Integer.compare(fa, fb);
+            // Opaque and translucent gbuffers each retain their own phase order.
             if (families.get(a) == ProgramName.Family.GBUFFERS) {
                 int ia = GBUFFER_ORDER.indexOf(a);
                 int ib = GBUFFER_ORDER.indexOf(b);
@@ -818,8 +818,7 @@ public final class IrisPassGraph {
                 if (src.entries().contains(vshPath)) {
                     expandedVsh = GlslPreprocessor.process(GlslPreprocessor.applyOptions(expander.expand(vshPath), options), defines);
                 } else {
-                    boolean fullscreen = family == ProgramName.Family.DEFERRED || family == ProgramName.Family.COMPOSITE
-                        || family == ProgramName.Family.FINAL;
+                    boolean fullscreen = isRasterFullscreen(family);
                     expandedVsh = GlslPreprocessor.process(fullscreen ? defaultFullscreenVertexShader(expandedFsh) : defaultGeometryVertexShader(), defines);
                     vshPath = vshPath + " [default]";
                 }
@@ -828,20 +827,25 @@ public final class IrisPassGraph {
                     "failed expanding " + prog + ": " + e.getMessage()), List.of(), skipped);
             }
 
-            boolean fullscreen = family == ProgramName.Family.DEFERRED || family == ProgramName.Family.COMPOSITE
-                || family == ProgramName.Family.FINAL;
+            boolean fullscreen = isRasterFullscreen(family);
+            boolean shadow = family == ProgramName.Family.SHADOW;
             Map<String, Integer> varyingLocations = new LinkedHashMap<>();
             IrisGbGlslTranslator.Result vResult = IrisGbGlslTranslator.translate(expandedVsh, IrisGlslTranslator.Stage.VERTEX,
-                varyingLocations, prog + ".vsh", fullscreen, customSamplers, exprLayout);
+                varyingLocations, prog + ".vsh", fullscreen, shadow, customSamplers, exprLayout);
             if (!vResult.unsupported().isEmpty()) {
                 return new FullResult(false, ShaderHostStatus.of(ShaderHostKind.IRIS, ShaderHostState.UNSUPPORTED_PACK_FEATURES,
                     prog + ".vsh unsupported features: " + vResult.unsupported()), List.of(), skipped);
             }
             IrisGbGlslTranslator.Result fResult = IrisGbGlslTranslator.translate(expandedFsh, IrisGlslTranslator.Stage.FRAGMENT,
-                vResult.varyings(), prog + ".fsh", fullscreen, customSamplers, exprLayout);
+                vResult.varyings(), prog + ".fsh", fullscreen, shadow, customSamplers, exprLayout);
             if (!fResult.unsupported().isEmpty()) {
                 return new FullResult(false, ShaderHostStatus.of(ShaderHostKind.IRIS, ShaderHostState.UNSUPPORTED_PACK_FEATURES,
                     prog + ".fsh unsupported features: " + fResult.unsupported()), List.of(), skipped);
+            }
+            if ((family == ProgramName.Family.FINAL && fResult.drawBuffers().size() != 1)
+                || (shadow && fResult.drawBuffers().stream().anyMatch(target -> target >= 2))) {
+                return new FullResult(false, ShaderHostStatus.of(ShaderHostKind.IRIS, ShaderHostState.UNSUPPORTED_PACK_FEATURES,
+                    prog + " has unsupported draw buffers: " + fResult.drawBuffers()), List.of(), skipped);
             }
             for (Map.Entry<String, String> e : fResult.uboUsed().entrySet()) {
                 String vt = vResult.uboUsed().get(e.getKey());
@@ -872,14 +876,23 @@ public final class IrisPassGraph {
             "all " + passes.size() + " raster-core passes (" + ordered + ") translated and compiled to SPIR-V"), passes, skipped);
     }
 
-    private static int familyRank(ProgramName.Family family) {
+    private static boolean isRasterFullscreen(ProgramName.Family family) {
         return switch (family) {
-            case SHADOW -> 0;
-            case GBUFFERS -> 1;
-            case DEFERRED -> 2;
-            case COMPOSITE -> 3;
-            case FINAL -> 4;
-            default -> 5;
+            case BEGIN, PREPARE, DEFERRED, COMPOSITE, FINAL -> true;
+            default -> false;
+        };
+    }
+
+    private static int rasterRank(String program, ProgramName.Family family) {
+        return switch (family) {
+            case BEGIN -> 0;
+            case SHADOW -> 1;
+            case PREPARE -> 2;
+            case GBUFFERS -> program.equals("gbuffers_water") || program.endsWith("_translucent") ? 5 : 3;
+            case DEFERRED -> 4;
+            case COMPOSITE -> 6;
+            case FINAL -> 7;
+            default -> throw new IllegalArgumentException("Unsupported raster program family: " + family);
         };
     }
 

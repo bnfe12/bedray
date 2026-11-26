@@ -89,8 +89,10 @@ class IrisFullGraphTest {
     }
 
     @Test
-    void bslLikePackOrdersShadowGbuffersDeferredCompositeFinal() throws IOException {
+    void rasterOrdersPreparationAndDeferredBeforeTranslucentGeometry() throws IOException {
         Path p = zip("Full.zip",
+            "shaders/begin.fsh", FULLSCREEN_FSH,
+            "shaders/prepare.fsh", FULLSCREEN_FSH,
             "shaders/shadow.vsh", """
                 #version 120
                 attribute vec3 vaPosition;
@@ -126,12 +128,12 @@ class IrisFullGraphTest {
         assertTrue(res.success(), res.status().detail());
         assertEquals(ShaderHostState.READY, res.status().state());
         List<String> names = res.passes().stream().map(IrisPassGraph.FullPass::name).toList();
-        assertEquals(List.of("shadow", "gbuffers_terrain", "gbuffers_water", "deferred", "composite", "final"), names);
-        assertEquals(ProgramName.Family.SHADOW, res.passes().get(0).family());
-        assertEquals(ProgramName.Family.GBUFFERS, res.passes().get(1).family());
-        assertEquals(ProgramName.Family.DEFERRED, res.passes().get(3).family());
-        assertTrue(res.passes().get(3).fullscreen());
-        assertFalse(res.passes().get(1).fullscreen());
+        assertEquals(List.of("begin", "shadow", "prepare", "gbuffers_terrain", "deferred", "gbuffers_water", "composite", "final"), names);
+        assertEquals(ProgramName.Family.SHADOW, res.passes().get(1).family());
+        assertEquals(ProgramName.Family.GBUFFERS, res.passes().get(3).family());
+        assertEquals(ProgramName.Family.DEFERRED, res.passes().get(4).family());
+        assertTrue(res.passes().get(2).fullscreen());
+        assertFalse(res.passes().get(3).fullscreen());
         assertTrue(String.join(",", res.skipped()).contains("gbuffers_weather"));
         assertTrue(String.join(",", res.skipped()).contains("shadowcomp"));
         for (IrisPassGraph.FullPass pass : res.passes()) {
@@ -140,7 +142,7 @@ class IrisFullGraphTest {
             assertTrue(SpirvCompiler.isValidSpirv(pass.vertexSpirv()), pass.name() + " vertex SPIR-V");
             assertTrue(SpirvCompiler.isValidSpirv(pass.fragmentSpirv()), pass.name() + " fragment SPIR-V");
         }
-        IrisPassGraph.FullPass terrain = res.passes().get(1);
+        IrisPassGraph.FullPass terrain = res.passes().get(3);
         assertTrue(terrain.allUboUsed().containsKey("modelViewMatrix"));
         assertTrue(terrain.allSamplerBindings().contains(26)); // atlas "texture"
     }

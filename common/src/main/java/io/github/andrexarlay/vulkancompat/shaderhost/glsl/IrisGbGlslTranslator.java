@@ -53,7 +53,7 @@ public final class IrisGbGlslTranslator {
         "");
 
     private static final List<String> UNSUPPORTED_BUILTINS = List.of("gl_LightSource", "gl_Fog",
-        "gl_FogFragCoord", "gl_SecondaryColor", "gl_TexCoord", "imageLoad", "imageStore",
+        "gl_SecondaryColor", "gl_TexCoord", "imageLoad", "imageStore",
         "gl_ModelViewMatrixInverse", "gl_ProjectionMatrixInverse", "gl_ModelViewProjectionMatrixInverse");
 
     /** OptiFine/Iris gbuffer matrix aliases -> the canonical UBO members the host fills. */
@@ -88,6 +88,12 @@ public final class IrisGbGlslTranslator {
     public static Result translate(String expanded, IrisGlslTranslator.Stage stage, Map<String, Integer> varyingLocations,
                                    String displayName, boolean fullscreen, Map<String, Integer> customSamplers,
                                    IrisUniformBlock.Layout exprLayout) {
+        return translate(expanded, stage, varyingLocations, displayName, fullscreen, false, customSamplers, exprLayout);
+    }
+
+    public static Result translate(String expanded, IrisGlslTranslator.Stage stage, Map<String, Integer> varyingLocations,
+                                   String displayName, boolean fullscreen, boolean shadow, Map<String, Integer> customSamplers,
+                                   IrisUniformBlock.Layout exprLayout) {
         Set<String> unsupported = new TreeSet<>();
         List<Integer> drawBuffers = new ArrayList<>();
         if (stage == IrisGlslTranslator.Stage.FRAGMENT) {
@@ -119,6 +125,8 @@ public final class IrisGbGlslTranslator {
         }
 
         Map<String, String> uboUsed = new LinkedHashMap<>();
+        Map<String, String> discardedInputs = new LinkedHashMap<>();
+        Map<String, Integer> varyingWidths = new LinkedHashMap<>();
         Set<Integer> samplerBindings = new TreeSet<>();
         Map<String, String> samplerRenames = new LinkedHashMap<>();
         Map<String, Integer> fragOutputs = new LinkedHashMap<>();
@@ -148,7 +156,7 @@ public final class IrisGbGlslTranslator {
             List<String> names = new ArrayList<>();
             for (String n : d.group(5).split(",")) {
                 if (!n.isBlank()) {
-                    names.add(n.trim());
+                    names.add(n.replaceAll("\\s+", ""));
                 }
             }
             StringBuilder repl = new StringBuilder();
@@ -173,19 +181,19 @@ public final class IrisGbGlslTranslator {
                                 }
                                 repl.append("layout(set = 0, binding = ").append(b).append(") uniform ").append(type).append(' ').append(emitName).append(";\n");
                             } else {
-                                unsupported.add("sampler " + type + " " + name);
+                                discardedInputs.put(name, "sampler " + type + " " + name);
                             }
                         } else if (IrisUniforms.UBO.containsKey(name)) {
                             String et = emitType(IrisUniforms.UBO.get(name), type);
                             if (et != null) {
                                 uboUsed.put(name, et);
                             } else {
-                                unsupported.add("uniform " + type + " " + name);
+                                discardedInputs.put(name, "uniform " + type + " " + name);
                             }
                         } else if (exprLayout.types().containsKey(name)) {
                             uboUsed.put(name, type);
                         } else {
-                            unsupported.add("uniform " + type + " " + name);
+                            discardedInputs.put(name, "uniform " + type + " " + name);
                         }
                     }
                     case "attribute" -> {
@@ -223,12 +231,12 @@ public final class IrisGbGlslTranslator {
                                 unsupported.add("vertex input " + type + " " + name);
                             }
                         } else if (stage == IrisGlslTranslator.Stage.VERTEX) {
-                            int loc = varyingLocations.computeIfAbsent(name, k -> varyingLocations.size());
+                            int loc = varyingLocation(varyingLocations, varyingWidths, type, name);
                             repl.append(declare(loc, interp, "out", type, name));
                         } else {
                             Integer loc = varyingLocations.get(name);
                             if (loc == null) {
-                                unsupported.add("fragment input " + name + " is not written by the vertex stage");
+                                discardedInputs.put(name, "fragment input " + name + " is not written by the vertex stage");
                             } else {
                                 repl.append(declare(loc, interp, "in", type, name));
                             }
@@ -236,7 +244,7 @@ public final class IrisGbGlslTranslator {
                     }
                     case "out" -> {
                         if (stage == IrisGlslTranslator.Stage.VERTEX) {
-                            int loc = varyingLocations.computeIfAbsent(name, k -> varyingLocations.size());
+                            int loc = varyingLocation(varyingLocations, varyingWidths, type, name);
                             repl.append(declare(loc, interp, "out", type, name));
                         } else {
                             int loc = explicitLocation(layout, fragOutputs.size());
@@ -255,6 +263,12 @@ public final class IrisGbGlslTranslator {
 
         String code = body.toString();
         boolean vertex = stage == IrisGlslTranslator.Stage.VERTEX;
+        for (var input : discardedInputs.entrySet()) {
+            String name = input.getKey().split("\\[", 2)[0];
+            if (Pattern.compile("\\b" + Pattern.quote(name) + "\\b").matcher(code).find()) {
+                unsupported.add(input.getValue());
+            }
+        }
 
         // Rename shadowing sampler variables before texture2D becomes texture() (call sites keep the builtin name).
         for (Map.Entry<String, String> e : samplerRenames.entrySet()) {
@@ -269,16 +283,18 @@ public final class IrisGbGlslTranslator {
         code = code.replaceAll("\\bgl_VertexID\\b", "gl_VertexIndex").replaceAll("\\bgl_InstanceID\\b", "gl_InstanceIndex");
 
         // Compatibility matrices -> the UBO members the host fills (auto-added when the pack never declared them).
+        String legacyModelView = fullscreen ? "mat4(1.0)" : shadow ? "shadowModelView" : "modelViewMatrix";
+        String legacyProjection = fullscreen ? "vkb_ortho" : shadow ? "shadowProjection" : "projectionMatrix";
         boolean usesMvp = code.matches("(?s).*\\bgl_ModelViewProjectionMatrix\\b.*") || code.matches("(?s).*\\bftransform\\s*\\(\\s*\\).*");
-        if (usesMvp) {
-            uboUsed.putIfAbsent("modelViewMatrix", "mat4");
-            uboUsed.putIfAbsent("projectionMatrix", "mat4");
+        if (!fullscreen && usesMvp) {
+            uboUsed.putIfAbsent(legacyModelView, "mat4");
+            uboUsed.putIfAbsent(legacyProjection, "mat4");
         }
-        if (code.matches("(?s).*\\bgl_ProjectionMatrix\\b.*")) {
-            uboUsed.putIfAbsent("projectionMatrix", "mat4");
+        if (!fullscreen && code.matches("(?s).*\\bgl_ProjectionMatrix\\b.*")) {
+            uboUsed.putIfAbsent(legacyProjection, "mat4");
         }
-        if (code.matches("(?s).*\\bgl_ModelViewMatrix\\b.*")) {
-            uboUsed.putIfAbsent("modelViewMatrix", "mat4");
+        if (!fullscreen && code.matches("(?s).*\\bgl_ModelViewMatrix\\b.*")) {
+            uboUsed.putIfAbsent(legacyModelView, "mat4");
         }
         if (code.matches("(?s).*\\bgl_TextureMatrix\\s*\\[\\s*0\\s*\\].*")) {
             uboUsed.putIfAbsent("textureMatrix", "mat4");
@@ -288,12 +304,12 @@ public final class IrisGbGlslTranslator {
         }
         boolean usesNormalMatrix = vertex && code.matches("(?s).*\\bgl_NormalMatrix\\b.*");
         if (usesNormalMatrix) {
-            uboUsed.putIfAbsent("modelViewMatrix", "mat4");
+            if (!fullscreen) uboUsed.putIfAbsent(legacyModelView, "mat4");
             code = code.replaceAll("\\bgl_NormalMatrix\\b", "vkb_NormalMatrix");
         }
-        code = code.replaceAll("\\bgl_ModelViewProjectionMatrix\\b", "(projectionMatrix * modelViewMatrix)");
-        code = code.replaceAll("\\bgl_ProjectionMatrix\\b", "projectionMatrix");
-        code = code.replaceAll("\\bgl_ModelViewMatrix\\b", "modelViewMatrix");
+        code = code.replaceAll("\\bgl_ModelViewProjectionMatrix\\b", "(" + legacyProjection + " * " + legacyModelView + ")");
+        code = code.replaceAll("\\bgl_ProjectionMatrix\\b", legacyProjection);
+        code = code.replaceAll("\\bgl_ModelViewMatrix\\b", legacyModelView);
         code = code.replaceAll("\\bgl_TextureMatrix\\s*\\[\\s*0\\s*\\]", "textureMatrix");
         code = code.replaceAll("\\bgl_TextureMatrix\\s*\\[\\s*1\\s*\\]", "textureMatrix");
 
@@ -325,7 +341,8 @@ public final class IrisGbGlslTranslator {
             if (vertex && code.matches("(?s).*\\bgl_Color\\b.*")) {
                 neededAttrs.add("vaColor");
             }
-            code = code.replaceAll("\\bftransform\\s*\\(\\s*\\)", "(projectionMatrix * modelViewMatrix * vec4(vaPosition, 1.0))");
+            code = code.replaceAll("\\bftransform\\s*\\(\\s*\\)",
+                "(" + legacyProjection + " * " + legacyModelView + " * vec4(vaPosition, 1.0))");
             code = code.replaceAll("\\bgl_Vertex\\b", "vec4(vaPosition, 1.0)");
             code = code.replaceAll("\\bgl_MultiTexCoord0\\b", "vec4(vaUV0, 0.0, 1.0)");
             code = code.replaceAll("\\bgl_MultiTexCoord1\\b", "vec4(vaUV1, 0.0, 1.0)");
@@ -342,10 +359,19 @@ public final class IrisGbGlslTranslator {
         boolean frontColorOut = false;
         boolean colorIn = false;
         if (vertex && code.matches("(?s).*\\bgl_FrontColor\\b.*")) {
-            int loc = varyingLocations.computeIfAbsent("vkb_Color", k -> varyingLocations.size());
+            varyingLocation(varyingLocations, varyingWidths, "vec4", "vkb_Color");
             code = code.replaceAll("\\bgl_FrontColor\\b", "vkb_Color");
             frontColorOut = true;
-            varyingLocations.put("vkb_Color", loc);
+        }
+
+        boolean fogCoord = code.matches("(?s).*\\bgl_FogFragCoord\\b.*");
+        if (fogCoord) {
+            if (vertex) varyingLocation(varyingLocations, varyingWidths, "float", "vkb_FogFragCoord");
+            if (!varyingLocations.containsKey("vkb_FogFragCoord")) {
+                unsupported.add("fragment gl_FogFragCoord without a vertex fog coordinate");
+            } else {
+                code = code.replaceAll("\\bgl_FogFragCoord\\b", "vkb_FogFragCoord");
+            }
         }
         if (!vertex && code.matches("(?s).*\\bgl_Color\\b.*")) {
             Integer loc = varyingLocations.get("vkb_Color");
@@ -402,11 +428,12 @@ public final class IrisGbGlslTranslator {
         uboBytes = (uboBytes + 15) / 16 * 16;
 
         StringBuilder src = new StringBuilder("#version 450\n#extension GL_GOOGLE_cpp_style_line_directive : require\n");
-        if (fullscreen && vertex) {
-            src.append(FULLSCREEN_PRELUDE);
+        if (fullscreen) {
+            if (vertex) src.append(FULLSCREEN_PRELUDE);
+            else if (code.contains("vkb_ortho")) src.append(FULLSCREEN_PRELUDE.lines().findFirst().orElseThrow()).append('\n');
         }
         if (usesNormalMatrix) {
-            src.append("#define vkb_NormalMatrix (mat3(transpose(inverse(modelViewMatrix))))\n");
+            src.append("#define vkb_NormalMatrix (mat3(transpose(inverse(").append(legacyModelView).append("))))\n");
         }
         if (!uboUsed.isEmpty()) {
             src.append("layout(set = 0, binding = ").append(IrisUniforms.UBO_BINDING).append(") uniform VkbIrisUbo {\n");
@@ -430,10 +457,14 @@ public final class IrisGbGlslTranslator {
         if (colorIn) {
             src.append("layout(location = ").append(varyingLocations.get("vkb_Color")).append(") in vec4 vkb_Color;\n");
         }
+        if (fogCoord && varyingLocations.containsKey("vkb_FogFragCoord")) {
+            src.append(declare(varyingLocations.get("vkb_FogFragCoord"), "", vertex ? "out" : "in", "float", "vkb_FogFragCoord"));
+        }
         for (int idx : fragDataIndices) {
             src.append("layout(location = ").append(idx).append(") out vec4 vkb_FragData").append(idx).append(";\n");
         }
-        src.append("#line 1 \"").append(displayName).append("\"\n").append(code);
+        src.append("#line 1 \"").append(displayName).append("\"\n")
+            .append(vertex ? IrisGlslTranslator.convertVertexClipDepth(code) : code);
         return new Result(src.toString(), unsupported, List.copyOf(drawBuffers), Map.copyOf(varyingLocations),
             Collections.unmodifiableMap(new LinkedHashMap<>(uboUsed)), samplerBindings,
             Collections.unmodifiableMap(new LinkedHashMap<>(uboOffsets)), uboBytes);
@@ -479,6 +510,25 @@ public final class IrisGbGlslTranslator {
             case "vec4", "ivec4" -> 4;
             default -> 1;
         };
+    }
+
+    private static int varyingLocation(Map<String, Integer> locations, Map<String, Integer> widths,
+                                       String type, String declaration) {
+        return locations.computeIfAbsent(declaration, name -> {
+            int start = 0;
+            for (var allocated : locations.entrySet()) {
+                start = Math.max(start, allocated.getValue() + widths.getOrDefault(allocated.getKey(), 1));
+            }
+            int count = 1;
+            int bracket = name.indexOf('[');
+            int end = bracket < 0 ? -1 : name.indexOf(']', bracket);
+            if (end >= 0) {
+                String extent = name.substring(bracket + 1, end);
+                if (extent.matches("[0-9]{1,3}")) count = Math.max(1, Integer.parseInt(extent));
+            }
+            widths.put(name, Math.max(1, IrisGlslTranslator.locationSpan(type)) * count);
+            return start;
+        });
     }
 
     private static String declare(int loc, String interp, String dir, String type, String name) {

@@ -154,6 +154,9 @@ public final class IrisUniforms {
         u.put("atlasSize", "ivec2");
         u.put("cameraPositionFract", "vec3");
         u.put("endFlashPosition", "vec3");
+        u.put("shadowAngle", "float");
+        u.put("fogStart", "float");
+        u.put("fogEnd", "float");
         UBO = java.util.Collections.unmodifiableMap(u);
         UBO_LAYOUT = IrisUniformBlock.layout(UBO);
 

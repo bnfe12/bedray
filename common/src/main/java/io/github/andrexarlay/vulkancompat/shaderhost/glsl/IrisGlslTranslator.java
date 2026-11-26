@@ -268,8 +268,7 @@ public final class IrisGlslTranslator {
             code = code.replaceAll("\\bvaUV0\\b", "vkb_corner()");
         }
         if (stage == Stage.VERTEX) {
-            code = code.replaceAll("\\bvoid\\s+main\\s*\\(\\s*(?:void\\s*)?\\)", "void vkb_packMain()");
-            code += "\nvoid main() { vkb_packMain(); gl_Position.z = (gl_Position.z + gl_Position.w) * 0.5; }\n";
+            code = convertVertexClipDepth(code);
         }
         Set<Integer> legacyOutputs = new TreeSet<>();
         if (stage == Stage.FRAGMENT) {
@@ -361,6 +360,11 @@ public final class IrisGlslTranslator {
         return errors;
     }
 
+    static String convertVertexClipDepth(String code) {
+        return code.replaceAll("\\bvoid\\s+main\\s*\\(\\s*(?:void\\s*)?\\)", "void vkb_packMain()")
+            + "\nvoid main() { vkb_packMain(); gl_Position.z = (gl_Position.z + gl_Position.w) * 0.5; }\n";
+    }
+
     private static int addInterface(Map<String, InterfaceVariable> variables, Map<String, Integer> locations,
                                     String name, String type, int arraySize, String qualifiers, boolean vertex,
                                     Set<String> unsupported) {
@@ -378,7 +382,7 @@ public final class IrisGlslTranslator {
         return location;
     }
 
-    private static int locationSpan(String type) {
+    static int locationSpan(String type) {
         if (type.matches("(?:float|int|uint|bool|double|[biud]?vec[234])"))
             return type.equals("dvec3") || type.equals("dvec4") ? 2 : 1;
         Matcher matrix = Pattern.compile("(d?)mat([234])(?:x([234]))?").matcher(type);

@@ -54,7 +54,8 @@ public final class WorldFrameCapture {
             : WorldTargetManager.levelProjectionOr(camera.projectionMatrix);
     }
 
-    private static WorldFrame.Camera camera(CameraRenderState camera, Matrix4f full) {
+    /** Camera-relative OpenGL matrices and depth map for the current native Vulkan projection. */
+    public static WorldFrame.Camera camera(CameraRenderState camera, Matrix4f full) {
         if (camera.projectionMatrix == null || camera.viewRotationMatrix == null) throw new IllegalArgumentException("Missing camera matrices");
         Matrix4f base = new Matrix4f(camera.projectionMatrix);
         Matrix4f inverseBase = new Matrix4f(base).invert();

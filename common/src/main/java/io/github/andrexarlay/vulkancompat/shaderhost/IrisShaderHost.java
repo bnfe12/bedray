@@ -194,9 +194,8 @@ public final class IrisShaderHost implements ShaderHost {
         IrisStandardMacros.configure(ctx.gameDir());
         ShaderHostStatus raster = buildFullGraphs(pack, report);
 
-        // The composite post host is opt-in. When enabled it builds per-dimension fullscreen graphs and its READY message
-        // is the host status; the raster core (when present) still drives the forward executor.
-        if (Boolean.getBoolean("bedray.iris.post")) {
+        // A fullscreen pack consumes the native world image through the typed post path. Geometry packs use the raster graph.
+        if (IrisPassGraph.validate(report).state() == ShaderHostState.READY || Boolean.getBoolean("bedray.iris.post")) {
             ShaderHostStatus postStatus = buildPostGraphs(pack, report, ctx);
             if (postStatus.state() == ShaderHostState.READY) {
                 return postStatus;
