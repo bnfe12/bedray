@@ -361,8 +361,12 @@ public final class IrisGlslTranslator {
     }
 
     static String convertVertexClipDepth(String code) {
+        return wrapMain(code, "gl_Position.z = (gl_Position.z + gl_Position.w) * 0.5;");
+    }
+
+    static String wrapMain(String code, String afterPackMain) {
         return code.replaceAll("\\bvoid\\s+main\\s*\\(\\s*(?:void\\s*)?\\)", "void vkb_packMain()")
-            + "\nvoid main() { vkb_packMain(); gl_Position.z = (gl_Position.z + gl_Position.w) * 0.5; }\n";
+            + "\nvoid main() { vkb_packMain(); " + afterPackMain + " }\n";
     }
 
     private static int addInterface(Map<String, InterfaceVariable> variables, Map<String, Integer> locations,

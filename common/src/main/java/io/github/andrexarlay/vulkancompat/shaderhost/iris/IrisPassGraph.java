@@ -837,7 +837,8 @@ public final class IrisPassGraph {
                     prog + ".vsh unsupported features: " + vResult.unsupported()), List.of(), skipped);
             }
             IrisGbGlslTranslator.Result fResult = IrisGbGlslTranslator.translate(expandedFsh, IrisGlslTranslator.Stage.FRAGMENT,
-                vResult.varyings(), prog + ".fsh", fullscreen, shadow, customSamplers, exprLayout);
+                vResult.varyings(), prog + ".fsh", fullscreen, shadow, customSamplers, exprLayout,
+                settings.rasterAlphaTest(folder, prog));
             if (!fResult.unsupported().isEmpty()) {
                 return new FullResult(false, ShaderHostStatus.of(ShaderHostKind.IRIS, ShaderHostState.UNSUPPORTED_PACK_FEATURES,
                     prog + ".fsh unsupported features: " + fResult.unsupported()), List.of(), skipped);

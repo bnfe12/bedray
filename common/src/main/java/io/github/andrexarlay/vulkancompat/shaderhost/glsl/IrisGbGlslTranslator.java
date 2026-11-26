@@ -94,6 +94,12 @@ public final class IrisGbGlslTranslator {
     public static Result translate(String expanded, IrisGlslTranslator.Stage stage, Map<String, Integer> varyingLocations,
                                    String displayName, boolean fullscreen, boolean shadow, Map<String, Integer> customSamplers,
                                    IrisUniformBlock.Layout exprLayout) {
+        return translate(expanded, stage, varyingLocations, displayName, fullscreen, shadow, customSamplers, exprLayout, null);
+    }
+
+    public static Result translate(String expanded, IrisGlslTranslator.Stage stage, Map<String, Integer> varyingLocations,
+                                   String displayName, boolean fullscreen, boolean shadow, Map<String, Integer> customSamplers,
+                                   IrisUniformBlock.Layout exprLayout, String alphaTest) {
         Set<String> unsupported = new TreeSet<>();
         List<Integer> drawBuffers = new ArrayList<>();
         if (stage == IrisGlslTranslator.Stage.FRAGMENT) {
@@ -463,11 +469,47 @@ public final class IrisGbGlslTranslator {
         for (int idx : fragDataIndices) {
             src.append("layout(location = ").append(idx).append(") out vec4 vkb_FragData").append(idx).append(";\n");
         }
+        if (!fullscreen && !vertex && fragDataIndices.contains(0) && alphaTest != null) {
+            try {
+                code = applyLegacyAlphaTest(code, alphaTest);
+            } catch (IllegalArgumentException e) {
+                unsupported.add(e.getMessage());
+            }
+        }
         src.append("#line 1 \"").append(displayName).append("\"\n")
             .append(vertex ? IrisGlslTranslator.convertVertexClipDepth(code) : code);
         return new Result(src.toString(), unsupported, List.copyOf(drawBuffers), Map.copyOf(varyingLocations),
             Collections.unmodifiableMap(new LinkedHashMap<>(uboUsed)), samplerBindings,
             Collections.unmodifiableMap(new LinkedHashMap<>(uboOffsets)), uboBytes);
+    }
+
+    private static String applyLegacyAlphaTest(String code, String directive) {
+        String[] words = directive.strip().split("\\s+");
+        if (words.length == 1 && words[0].equalsIgnoreCase("off")) return code;
+        if (words.length != 2) throw new IllegalArgumentException("invalid alphaTest: " + directive);
+        float cutoff;
+        try {
+            cutoff = Float.parseFloat(words[1]);
+        } catch (NumberFormatException e) {
+            throw new IllegalArgumentException("invalid alphaTest reference: " + words[1]);
+        }
+        if (!Float.isFinite(cutoff) || cutoff < 0f || cutoff > 1f)
+            throw new IllegalArgumentException("alphaTest reference outside [0,1]: " + words[1]);
+        String function = words[0].toUpperCase(java.util.Locale.ROOT);
+        if (function.startsWith("GL_")) function = function.substring(3);
+        if (function.equals("ALWAYS")) return code;
+        String comparison = switch (function) {
+            case "NEVER" -> null;
+            case "LESS" -> "<";
+            case "EQUAL" -> "==";
+            case "LEQUAL" -> "<=";
+            case "GREATER" -> ">";
+            case "NOTEQUAL" -> "!=";
+            case "GEQUAL" -> ">=";
+            default -> throw new IllegalArgumentException("unsupported alphaTest function: " + words[0]);
+        };
+        String test = comparison == null ? "discard;" : "if (!(vkb_FragData0.a " + comparison + " " + cutoff + ")) discard;";
+        return IrisGlslTranslator.wrapMain(code, test);
     }
 
     /**

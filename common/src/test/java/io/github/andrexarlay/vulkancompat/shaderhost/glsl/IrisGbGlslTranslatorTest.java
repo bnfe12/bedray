@@ -62,6 +62,25 @@ class IrisGbGlslTranslatorTest {
     }
 
     @Test
+    void legacyAlphaTestRunsAfterAnEarlyReturn() throws SpirvCompiler.SpirvCompileException {
+        String fragment = """
+            #version 120
+            void main() {
+                gl_FragData[0] = vec4(1.0, 1.0, 1.0, 0.25);
+                return;
+            }
+            """;
+        var result = IrisGbGlslTranslator.translate(fragment, IrisGlslTranslator.Stage.FRAGMENT,
+            new LinkedHashMap<>(), "gbuffers_terrain.fsh", false, false, Map.of(),
+            IrisUniformBlock.layout(Map.of()), "GREATER 0.5");
+        assertTrue(result.unsupported().isEmpty(), result.unsupported().toString());
+        assertTrue(result.source().contains("void main() { vkb_packMain(); if (!(vkb_FragData0.a > 0.5)) discard;"),
+            result.source());
+        ByteBuffer spirv = SpirvCompiler.compile(result.source(), IrisGlslTranslator.Stage.FRAGMENT, "gbuffers_terrain.fsh");
+        assertTrue(SpirvCompiler.isValidSpirv(spirv));
+    }
+
+    @Test
     void legacyFogAndMatrixVaryingsDoNotOverlap() {
         String vs = """
             #version 120

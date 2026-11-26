@@ -1,13 +1,26 @@
-# Iris/OpenGL GLSL on Bedray Vulkan — source-only development
+# Iris/OpenGL shader packs on Bedray Vulkan
 
-Workstream: Iris Vulkan compatibility. Its source is also integrated into the Compute development branch;
-package compilation does not supply a shaderpack compatibility claim. No shaderpack ZIP is bundled.
-This work adds an opt-in **fullscreen post host**, not a replacement for the entire Iris renderer.
-The native Bedray world renderer remains the source of the color image. The host records Vulkan work
-on Bedray's existing device/queue and before hand/HUD rendering; it never creates another window,
-device or swapchain. The Iris mod itself does not gain a Vulkan renderer by installing its JAR.
+## Running an original pack
 
-## Implemented source scope
+Bedray's experimental shader pack host reads a ZIP from `shaderpacks/` and compiles the pack's GLSL
+to SPIR-V. It records supported geometry, shadow and fullscreen passes on Bedray's Vulkan device.
+The archive stays unchanged. This mode runs with Bedray and Sodium. The pack ZIP is supplied by the player.
+
+Add these JVM arguments to a development instance and restart the game.
+
+```text
+-Dvkrtx.shader_host=iris
+-Dbedray.iris.post=true
+-Dvkrtx.shaderhost.pack=BSL_v10.1.8.zip
+```
+
+`iris` selects Bedray's compatibility host. It runs independently of the Iris mod. For raster programs
+using legacy fragment outputs, Bedray applies `alphaTest.<program>` to the first output's alpha after
+the pack entry point returns. Shared terrain geometry uses `GREATER 0.5` when the pack supplies no override.
+
+The sections below describe the original fullscreen-only path and its development history.
+
+## Fullscreen-only source scope
 
 - Pack discovery and shaderc preprocessing feed GLSL translation and a Vulkan executor. Includes are
   read only in live branches, with a depth/read/total-source budget and pack-root path confinement.
@@ -109,7 +122,7 @@ nothing is substituted. Smoothing restarts when the post resources are retired. 
 light to the end flash through a pack setting; this host refuses unknown properties, so that setting cannot be on.
 The [world example](../examples/iris-world-post/README.md) reads most of the block.
 
-## Future development activation
+## Fullscreen example activation
 
 With matching source built into a local development instance, choose an unpackaged shader folder
 (or an existing user-owned pack) through `config/iris.properties`, or use:
@@ -123,7 +136,7 @@ With matching source built into a local development instance, choose an unpackag
 The original [color-only source example](../examples/iris-color-post/README.md) demonstrates the narrow
 fullscreen contract. It is not an in-game test result. Pack changes currently require restart.
 
-## Compilation and evidence
+## Fullscreen development evidence
 
 Compile Java only (JDK 25 and local game/loader compile dependencies from BUILDING.md):
 

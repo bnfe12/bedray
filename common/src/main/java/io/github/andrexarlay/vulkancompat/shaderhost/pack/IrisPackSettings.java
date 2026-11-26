@@ -231,6 +231,15 @@ public final class IrisPackSettings {
         return evalBool(vals.get(vals.size() - 1));
     }
 
+    /** The compatibility-profile alpha test read from the same preprocessed properties as the pass list. */
+    public String rasterAlphaTest(String folder, String program) {
+        List<String> values = folder.isEmpty() ? List.of() : props.all("alphaTest." + folder + "/" + program);
+        if (values.isEmpty()) values = props.all("alphaTest." + program);
+        if (!values.isEmpty()) return values.getLast();
+        // Sodium's cutout terrain is currently replayed through the shared terrain mesh.
+        return program.equals("gbuffers_terrain") || program.startsWith("gbuffers_terrain_cutout") ? "GREATER 0.5" : null;
+    }
+
     public String dimensionFolder(String worldDimension) {
         String candidate = switch (worldDimension == null ? "" : worldDimension) {
             case "minecraft:the_nether" -> "world-1";
