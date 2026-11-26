@@ -705,20 +705,23 @@ public final class IrisPassGraph {
         Objects.requireNonNull(settings, "settings");
 
         List<String> unsupported = new ArrayList<>();
-        List<String> optionalNotes = new ArrayList<>();
         if (report.rtModel() != PackReport.RtModel.NONE) {
             unsupported.add("ray tracing (" + report.rtModel() + ")");
         }
         if (!report.rtDispatch().isEmpty()) {
             unsupported.add("vulkanite rt passes " + report.rtDispatch().keySet());
         }
-        if (!report.bufferObjects().isEmpty() || report.requiredFeatures().contains("SSBO")) {
-            unsupported.add("SSBO buffer objects " + report.bufferObjects());
+        Set<String> buffers = settings.declaredResources("bufferObject.");
+        if (!buffers.isEmpty()) {
+            unsupported.add("SSBO buffer objects " + buffers);
         }
-        if (report.requiredFeatures().contains("CUSTOM_IMAGES")) {
-            unsupported.add("custom images " + report.customImages());
-        } else if (!report.customImages().isEmpty()) {
-            optionalNotes.add("custom images " + report.customImages() + " (optional, not provided; programs that use them are refused by name)");
+        Set<String> images = settings.declaredResources("image.");
+        if (!images.isEmpty()) {
+            unsupported.add("custom images " + images);
+        }
+        Set<String> required = settings.requiredFeatures();
+        if (!required.isEmpty()) {
+            unsupported.add("required Iris features " + required);
         }
         if (!unsupported.isEmpty()) {
             return new FullResult(false, ShaderHostStatus.of(ShaderHostKind.IRIS, ShaderHostState.UNSUPPORTED_PACK_FEATURES,
@@ -727,7 +730,7 @@ public final class IrisPassGraph {
 
         SortedMap<String, Set<ProgramName.Stage>> programs = programsIn(report, folder);
 
-        List<String> skipped = new ArrayList<>(optionalNotes);
+        List<String> skipped = new ArrayList<>();
         List<String> ordered = new ArrayList<>();
         Map<String, ProgramName.Family> families = new LinkedHashMap<>();
         for (var program : programs.entrySet()) {
@@ -797,10 +800,7 @@ public final class IrisPassGraph {
             customSamplers.put(custom, binding++);
         }
         IrisUniformBlock.Layout exprLayout = IrisUniformBlock.layout(settings.expressionUniforms());
-        Map<String, String> defines = new LinkedHashMap<>(IrisStandardMacros.current().macros());
-        // The forward executor does not yet supply the normal and specular texture atlases.
-        defines.remove("MC_NORMAL_MAP");
-        defines.remove("MC_SPECULAR_MAP");
+        Map<String, String> defines = IrisStandardMacros.rasterMacros();
         Map<String, String> options = settings.options();
 
         IncludeExpander expander = new IncludeExpander(report.shadersRoot(), entry -> new String(src.read(entry), StandardCharsets.UTF_8));

@@ -209,7 +209,7 @@ public final class IrisShaderHost implements ShaderHost {
     /** Compiles each reachable program set once so dimension changes only select a graph. */
     private ShaderHostStatus buildFullGraphs(Path pack, PackReport report) {
         try (PackSource src = PackSource.open(pack, ScanLimits.defaults())) {
-            IrisPackSettings settings = IrisPackSettings.parse(src, report);
+            IrisPackSettings settings = IrisPackSettings.parse(src, report, IrisPackOptions.readRequest(pack));
             Map<String, IrisPassGraph.FullResult> built = new LinkedHashMap<>();
             List<String> folders = new ArrayList<>(IrisPassGraph.usedFolders(report));
             folders.remove(activeFolder);

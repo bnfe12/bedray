@@ -1,6 +1,7 @@
 package io.github.andrexarlay.vulkancompat.shaderhost.glsl;
 
 import io.github.andrexarlay.vulkancompat.shaderhost.ShaderHostState;
+import io.github.andrexarlay.vulkancompat.shaderhost.iris.IrisPackOptions;
 import io.github.andrexarlay.vulkancompat.shaderhost.iris.IrisPassGraph;
 import io.github.andrexarlay.vulkancompat.shaderhost.pack.IrisPackSettings;
 import io.github.andrexarlay.vulkancompat.shaderhost.pack.PackReport;
@@ -16,6 +17,7 @@ import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.List;
+import java.util.Map;
 import java.util.zip.ZipEntry;
 import java.util.zip.ZipOutputStream;
 
@@ -141,6 +143,29 @@ class IrisFullGraphTest {
         IrisPassGraph.FullPass terrain = res.passes().get(1);
         assertTrue(terrain.allUboUsed().containsKey("modelViewMatrix"));
         assertTrue(terrain.allSamplerBindings().contains(26)); // atlas "texture"
+    }
+
+    @Test
+    void conditionalResourcesFollowTheSavedPackOption() throws IOException {
+        Path pack = zip("Conditional.zip",
+            "shaders/shaders.properties", """
+                #if COLORED_LIGHTS > 0
+                iris.features.required=SSBO
+                bufferObject.0=64
+                #endif
+                """,
+            "shaders/final.fsh", "#version 120\n#define COLORED_LIGHTS 0 // [0 1]\nvoid main() { gl_FragColor = vec4(1.0); }\n");
+        try (PackSource src = PackSource.open(pack, ScanLimits.defaults())) {
+            PackReport report = ShaderpackScanner.scan(src);
+            var defaults = IrisPackSettings.parse(src, report);
+            assertTrue(IrisPassGraph.build(src, report, defaults).success());
+
+            var enabled = IrisPackSettings.parse(src, report,
+                new IrisPackOptions.Request(Map.of("COLORED_LIGHTS", "1"), null));
+            var result = IrisPassGraph.build(src, report, enabled);
+            assertFalse(result.success());
+            assertTrue(result.status().detail().contains("SSBO buffer objects [0]"), result.status().detail());
+        }
     }
 
     @Test

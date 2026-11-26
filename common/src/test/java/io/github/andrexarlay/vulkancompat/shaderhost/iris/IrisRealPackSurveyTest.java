@@ -34,8 +34,8 @@ class IrisRealPackSurveyTest {
             }
             try (PackSource src = PackSource.open(pack, ScanLimits.defaults())) {
                 PackReport report = ShaderpackScanner.scan(src);
-                IrisPackSettings settings = IrisPackSettings.parse(src, report);
                 IrisPackOptions.Request request = IrisPackOptions.readRequest(pack);
+                IrisPackSettings settings = IrisPackSettings.parse(src, report, request);
                 List<String> folders = IrisPassGraph.usedFolders(report);
                 if (folders.isEmpty()) System.out.println("[IRIS-SURVEY] pack=" + report.name() + " no program folders");
                 for (String folder : folders) {
