@@ -185,16 +185,17 @@ public final class RtMemory {
 
     /** Device-local single-mip 2D image with a colour view; the caller transitions it (it is created UNDEFINED). */
     public Img createImage(String what, int width, int height, int format, int usage) {
-        return createImage(what, width, height, format, usage, true);
+        return createImage(what, width, height, format, usage, VK10.VK_IMAGE_ASPECT_COLOR_BIT);
     }
 
     /** A blit/readback image used through its image handle only. */
     public Img createTransferImage(String what, int width, int height, int format) {
         return createImage(what, width, height, format, VK10.VK_IMAGE_USAGE_TRANSFER_SRC_BIT | VK10.VK_IMAGE_USAGE_TRANSFER_DST_BIT,
-            false);
+            0);
     }
 
-    private Img createImage(String what, int width, int height, int format, int usage, boolean withView) {
+    /** Device-local single-mip 2D image, with the supplied view aspect or no view when the aspect mask is zero. */
+    public Img createImage(String what, int width, int height, int format, int usage, int aspectMask) {
         try (MemoryStack stack = MemoryStack.stackPush()) {
             VkImageCreateInfo info = VkImageCreateInfo.calloc(stack).sType$Default()
                 .imageType(VK10.VK_IMAGE_TYPE_2D).format(format)
@@ -229,10 +230,10 @@ public final class RtMemory {
                 throw new RtFailure("bind_image_memory:" + what, "VkResult=" + err);
             }
             long view = VK10.VK_NULL_HANDLE;
-            if (withView) {
+            if (aspectMask != 0) {
                 VkImageViewCreateInfo viewInfo = VkImageViewCreateInfo.calloc(stack).sType$Default()
                     .image(image).viewType(VK10.VK_IMAGE_VIEW_TYPE_2D).format(format);
-                viewInfo.subresourceRange().aspectMask(VK10.VK_IMAGE_ASPECT_COLOR_BIT)
+                viewInfo.subresourceRange().aspectMask(aspectMask)
                     .baseMipLevel(0).levelCount(1).baseArrayLayer(0).layerCount(1);
                 LongBuffer pView = stack.mallocLong(1);
                 err = VK10.vkCreateImageView(device, viewInfo, null, pView);

@@ -4,6 +4,7 @@ import io.github.andrexarlay.vulkanbridge.autotest.AutotestContext;
 import io.github.andrexarlay.vulkanbridge.autotest.AutotestScenario;
 import io.github.andrexarlay.vulkancompat.rtx.debug.DebugInfo;
 import io.github.andrexarlay.vulkancompat.shaderhost.ShaderHosts;
+import io.github.andrexarlay.vulkancompat.shaderhost.iris.IrisForwardExecutor;
 import io.github.andrexarlay.vulkancompat.shaderhost.iris.IrisRenderBridge;
 
 /**
@@ -24,10 +25,43 @@ public final class IrisScenario implements AutotestScenario {
 
     @Override
     public void run(AutotestContext ctx) {
+        String inspect = System.getProperty("vkbridge.autotest.irisInspect");
+        if (inspect != null && !inspect.isBlank()) {
+            inspect(ctx, inspect.split(","), 0);
+            return;
+        }
         String configured = System.getProperty("vkbridge.autotest.irisTimes");
         String[] times = configured == null || configured.isBlank() ? DEFAULT_TIMES : configured.split(",");
         logState(ctx, "start");
         step(ctx, times, 0);
+    }
+
+    private void inspect(AutotestContext ctx, String[] requests, int index) {
+        if (index >= requests.length) {
+            IrisForwardExecutor.inspectForAutotest(null);
+            ctx.finish();
+            return;
+        }
+        String request = requests[index].strip();
+        if (!request.matches("[a-zA-Z0-9_]+:(?:[0-9]|1[0-5])")) {
+            IrisForwardExecutor.inspectForAutotest(null);
+            ctx.fail("invalid Iris attachment inspection: " + request, null);
+            return;
+        }
+        String[] parts = request.split(":");
+        var host = ShaderHosts.iris();
+        var graph = host == null ? null : host.activeFullGraph();
+        if (graph == null || graph.passes().stream().noneMatch(pass -> pass.name().equals(parts[0]))) {
+            IrisForwardExecutor.inspectForAutotest(null);
+            ctx.fail("Iris inspection pass is unavailable: " + parts[0], null);
+            return;
+        }
+        IrisForwardExecutor.inspectForAutotest(new IrisForwardExecutor.Inspection(parts[0], Integer.parseInt(parts[1])));
+        ctx.waitFrames(15, () -> {
+            logState(ctx, request);
+            String shot = String.format(java.util.Locale.ROOT, "%02d_%s_colortex%s.png", index + 1, parts[0], parts[1]);
+            ctx.shot(shot, () -> inspect(ctx, requests, index + 1));
+        });
     }
 
     private void step(AutotestContext ctx, String[] times, int index) {

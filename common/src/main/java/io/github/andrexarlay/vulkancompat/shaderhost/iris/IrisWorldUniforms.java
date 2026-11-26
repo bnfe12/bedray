@@ -142,6 +142,46 @@ public final class IrisWorldUniforms {
         return new Matrix4f(modelView).rotateY((float) Math.toRadians(-90.0)).transform(new Vector4f(0f, 100f, 0f, 0f));
     }
 
+    /** The forward shaders use a separate UBO layout but consume the same Iris world state. */
+    static Map<String, float[]> rasterValues(Sample sample, Matrix4fc modelView, Constants constants,
+                                             Smoothing state, float frameTime) {
+        Map<String, float[]> values = new LinkedHashMap<>();
+        float sun = wrappedAngle(sample.sunAngleDeg());
+        Vector4f sunPosition = celestial(modelView, constants.sunPathRotation(), sample.sunAngleDeg());
+        Vector4f moonPosition = celestial(modelView, constants.sunPathRotation(), sample.moonAngleDeg());
+        float rain = Math.max(0f, Math.min(1f, sample.rain()));
+        int block = sample.blockLight() * 16;
+        int sky = sample.skyLight() * 16;
+        long time = sample.fixedTime() && !sample.endOrNether() ? 0L : sample.clockTime() % 24000L;
+        values.put("worldTime", new float[] {time});
+        values.put("worldDay", new float[] {sample.clockTime() / 24000L});
+        values.put("moonPhase", new float[] {sample.moonPhase()});
+        values.put("sunAngle", new float[] {sun / 360f});
+        values.put("moonAngle", new float[] {wrappedAngle(sample.moonAngleDeg()) / 360f});
+        values.put("shadowAngle", new float[] {wrappedAngle(sun < 180f ? sample.sunAngleDeg() : sample.moonAngleDeg()) / 360f});
+        values.put("sunPosition", xyz(sunPosition));
+        values.put("moonPosition", xyz(moonPosition));
+        values.put("shadowLightPosition", xyz(sun < 180f ? sunPosition : moonPosition));
+        values.put("upPosition", xyz(up(modelView)));
+        values.put("rainStrength", new float[] {rain});
+        values.put("wetness", new float[] {state.wetness.update(rain, frameTime)});
+        values.put("eyeBrightness", new float[] {block, sky});
+        values.put("eyeBrightnessSmooth", new float[] {state.eyeBlock.update(block, frameTime), state.eyeSky.update(sky, frameTime)});
+        values.put("isEyeInWater", new float[] {sample.eyeInWater()});
+        values.put("nightVision", new float[] {sample.nightVision()});
+        values.put("blindness", new float[] {sample.blindness()});
+        values.put("darknessFactor", new float[] {sample.darkness()});
+        values.put("skyColor", new float[] {sample.skyColor()[0], sample.skyColor()[1], sample.skyColor()[2], 1f});
+        values.put("fogColor", new float[] {sample.fogColor()[0], sample.fogColor()[1], sample.fogColor()[2], 1f});
+        values.put("fogStart", new float[] {sample.fogStart()});
+        values.put("fogEnd", new float[] {sample.fogEnd()});
+        return values;
+    }
+
+    private static float[] xyz(Vector4f vector) {
+        return new float[] {vector.x(), vector.y(), vector.z()};
+    }
+
     /**
      * Writes the std140 block. Smoothing advances by {@code frameTime} seconds every call, as Iris advances it every frame.
      *

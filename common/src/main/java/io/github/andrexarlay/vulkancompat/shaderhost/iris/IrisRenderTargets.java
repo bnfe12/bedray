@@ -32,7 +32,7 @@ public final class IrisRenderTargets {
     /** A mapped GL internal format. {@code alphaLocked}: GL has no alpha, the RGBA storage masks alpha writes. */
     public record Format(String glName, int vkFormat, boolean alphaLocked, int bytesPerPixel) {}
 
-    public record Target(int index, Format format, boolean explicitFormat, boolean clear, float[] clearColor) {
+    public record Target(int index, Format format, boolean explicitFormat, boolean clear, boolean explicitClearColor, float[] clearColor) {
         public Target {
             clearColor = clearColor.clone();
         }
@@ -252,7 +252,7 @@ public final class IrisRenderTargets {
             float[] color = clearColor[i] != null ? clearColor[i].clone()
                 : i == 1 ? new float[] {1, 1, 1, 1} : new float[] {0, 0, 0, 0};
             if (fmt.alphaLocked()) color[3] = 1f;
-            targets.add(new Target(i, fmt, format[i] != null, clear[i] == null || clear[i], color));
+            targets.add(new Target(i, fmt, format[i] != null, clear[i] == null || clear[i], clearColor[i] != null, color));
         }
         return new Resolution(targets, mipmapped, problems);
     }

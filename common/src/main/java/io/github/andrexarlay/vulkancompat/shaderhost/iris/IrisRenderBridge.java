@@ -11,6 +11,7 @@ import io.github.andrexarlay.vulkancompat.rtx.framegen.FrameGenSettings;
 import io.github.andrexarlay.vulkancompat.rtx.upscaler.TemporalUpscaler;
 import io.github.andrexarlay.vulkancompat.rtx.upscaler.VkBarriers;
 import io.github.andrexarlay.vulkancompat.shaderhost.ShaderHostKind;
+import io.github.andrexarlay.vulkancompat.shaderhost.ShaderHostSelector;
 import io.github.andrexarlay.vulkancompat.shaderhost.ShaderHosts;
 import io.github.andrexarlay.vulkancompat.shaderhost.glsl.IrisUniforms;
 import io.github.andrexarlay.vulkancompat.rtx.frame.WorldFrame;
@@ -19,7 +20,6 @@ import io.github.andrexarlay.vulkancompat.rtx.frame.WorldFrameCapture;
 import org.lwjgl.system.MemoryStack;
 import org.lwjgl.system.MemoryUtil;
 import java.nio.ByteBuffer;
-import java.util.LinkedHashMap;
 import java.util.Map;
 import java.util.Set;
 import org.lwjgl.vulkan.VK10;
@@ -27,10 +27,8 @@ import org.lwjgl.vulkan.VkFormatProperties;
 import org.lwjgl.vulkan.VkQueueFamilyProperties;
 
 import io.github.andrexarlay.vulkancompat.rt.entity.EntityGeometryFrame;
-import io.github.andrexarlay.vulkancompat.rt.world.RtConfig;
 import io.github.andrexarlay.vulkancompat.rt.world.RtEntityGeometryManager;
 import io.github.andrexarlay.vulkancompat.rt.world.RtMemory;
-import io.github.andrexarlay.vulkancompat.rt.world.RtSky;
 import io.github.andrexarlay.vulkancompat.rtx.raytracing.VulkanCapabilityChecker;
 import io.github.andrexarlay.vulkancompat.shaderhost.IrisShaderHost;
 import io.github.andrexarlay.vulkancompat.shaderhost.ShaderHostState;
@@ -38,7 +36,7 @@ import io.github.andrexarlay.vulkancompat.shaderhost.pack.IrisPackSettings;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.renderer.state.level.CameraRenderState;
 import net.minecraft.client.renderer.state.level.LevelRenderState;
-import net.minecraft.client.renderer.state.level.SkyRenderState;
+import org.joml.Vector3f;
 import net.minecraft.client.renderer.texture.AbstractTexture;
 import net.minecraft.client.renderer.texture.TextureAtlas;
 import org.lwjgl.vulkan.VkCommandBuffer;
@@ -64,6 +62,7 @@ public final class IrisRenderBridge {
     private static String activePackName;
 
     private static IrisForwardExecutor forwardExecutor;
+    private static VulkanDevice forwardOwner;
     private static String forwardPackName;
     private static IrisPassGraph.FullResult forwardGraph;
     private static final IrisFrameGeometry frameGeometry = new IrisFrameGeometry();
@@ -93,12 +92,14 @@ public final class IrisRenderBridge {
     private static void teardownForward() {
         if (forwardExecutor != null) {
             try {
+                if (forwardOwner != null) forwardOwner.createCommandEncoder().submit();
                 forwardExecutor.close();
             } catch (Throwable t) {
                 LOGGER.warn("[IrisRenderBridge] Error closing IrisForwardExecutor during teardown\n{}", LogPaths.stack(t));
             }
             forwardExecutor = null;
         }
+        forwardOwner = null;
         forwardPackName = null;
         forwardGraph = null;
     }
@@ -278,6 +279,27 @@ public final class IrisRenderBridge {
         float far,
         float frameTime
     ) {
+        return renderWithOutcome(cmd, host, engineColorImage, engineColorView, depthView, width, height,
+            camera, levelState, frameTimeCounter, frameCounter, near, far, frameTime, VK10.VK_FORMAT_R8G8B8A8_UNORM);
+    }
+
+    static RenderOutcome renderWithOutcome(
+        VkCommandBuffer cmd,
+        IrisShaderHost host,
+        long engineColorImage,
+        long engineColorView,
+        long depthView,
+        int width,
+        int height,
+        CameraRenderState camera,
+        LevelRenderState levelState,
+        float frameTimeCounter,
+        int frameCounter,
+        float near,
+        float far,
+        float frameTime,
+        int engineColorFormat
+    ) {
         if (cmd == null) {
             return RenderOutcome.FAILED;
         }
@@ -297,7 +319,7 @@ public final class IrisRenderBridge {
         IrisPassGraph.FullResult full = host.activeFullGraph();
         if (full != null && !full.passes().isEmpty()) {
             return renderForward(cmd, host, full, engineColorImage, engineColorView, depthView, width, height,
-                camera, levelState, frameTimeCounter, frameCounter, near, far, frameTime);
+                camera, levelState, frameTimeCounter, frameCounter, near, far, frameTime, engineColorFormat);
         }
 
         IrisPassGraph graph = host.activeGraph();
@@ -339,21 +361,34 @@ public final class IrisRenderBridge {
         VkCommandBuffer cmd, IrisShaderHost host, IrisPassGraph.FullResult full,
         long engineColorImage, long engineColorView, long depthView, int width, int height,
         CameraRenderState camera, LevelRenderState levelState, float frameTimeCounter, int frameCounter,
-        float near, float far, float frameTime
+        float near, float far, float frameTime, int engineColorFormat
     ) {
-        IrisForwardExecutor exec = getOrCreateForwardExecutor(cmd, host, full);
-        if (exec == null) {
-            return RenderOutcome.FAILED;
-        }
         try {
-            IrisForwardExecutor.FrameInputs in = buildForwardInputs(engineColorImage, engineColorView, depthView,
-                width, height, camera, levelState, frameTimeCounter, frameCounter, near, far, frameTime);
-            // No gbuffers geometry this frame (capture warmup): leave the engine image untouched and retry next frame.
-            // This is a graceful skip, NOT a failure — disabling the host here would permanently latch native fallback
-            // on the first empty frame, which is why the forward path was never observed in-game.
-            if (!IrisForwardExecutor.frameIsCoherent(full.passes(), in.meshes().keySet())) {
+            if (camera == null || camera.pos == null) return RenderOutcome.SKIPPED;
+            var projection = WorldTargetManager.currentLevelProjection();
+            if (projection == null || !projection.isFinite()) projection = camera.projectionMatrix;
+            if (projection == null || !projection.isFinite()) return RenderOutcome.SKIPPED;
+            WorldFrame.Camera rasterCamera;
+            try {
+                rasterCamera = WorldFrameCapture.camera(camera, projection);
+            } catch (IllegalArgumentException e) {
+                runtimeStatus = LogPaths.show("Waiting for raster camera: " + e.getMessage());
                 return RenderOutcome.SKIPPED;
             }
+            EntityGeometryFrame entityFrame = RtEntityGeometryManager.getInstance().getCurrentFrame();
+            Map<String, IrisGeometrySource.Mesh> meshes =
+                frameGeometry.build(camera.pos.x, camera.pos.y, camera.pos.z, entityFrame);
+            if (!IrisForwardExecutor.frameIsCoherent(full.passes(), meshes.keySet())) {
+                return RenderOutcome.SKIPPED;
+            }
+            IrisForwardExecutor exec = getOrCreateForwardExecutor(cmd, host, full, engineColorFormat);
+            if (exec == null) {
+                return RenderOutcome.FAILED;
+            }
+            IrisWorldUniforms.Sample sample = IrisWorldCapture.capture(camera).sample();
+            if (sample == null) return RenderOutcome.SKIPPED;
+            IrisForwardExecutor.FrameInputs in = buildForwardInputs(exec, sample, meshes, engineColorImage, engineColorView,
+                depthView, width, height, rasterCamera, frameTimeCounter, frameCounter, frameTime);
             return exec.record(cmd, in) ? RenderOutcome.RECORDED : RenderOutcome.FAILED;
         } catch (Throwable t) {
             LOGGER.error("[IrisRenderBridge] Exception during IrisForwardExecutor.record\n{}", LogPaths.stack(t));
@@ -362,7 +397,7 @@ public final class IrisRenderBridge {
     }
 
     private static synchronized IrisForwardExecutor getOrCreateForwardExecutor(
-        VkCommandBuffer cmd, IrisShaderHost host, IrisPassGraph.FullResult full
+        VkCommandBuffer cmd, IrisShaderHost host, IrisPassGraph.FullResult full, int engineColorFormat
     ) {
         String packName = host.lastReport() != null ? host.lastReport().name() : null;
         if (forwardExecutor != null && forwardPackName != null && packName != null && !forwardPackName.equals(packName)) {
@@ -370,11 +405,16 @@ public final class IrisRenderBridge {
                 forwardPackName, packName);
             teardownForward();
         }
+        if (forwardOwner != null && forwardExecutor.engineColorFormat() != engineColorFormat) teardownForward();
         if (forwardExecutor == null) {
-            VkDevice device = resolveDevice(cmd);
+            VulkanDevice ownerDevice = VulkanCapabilityChecker.getVulkanDevice();
             IrisPackSettings settings = host.activeSettings();
-            if (device != null && settings != null) {
-                forwardExecutor = new IrisForwardExecutor(device, new RtMemory(device), settings);
+            if (ownerDevice != null && settings != null && cmd.getDevice().address() == ownerDevice.vkDevice().address()) {
+                VkDevice device = ownerDevice.vkDevice();
+                var encoder = ownerDevice.createCommandEncoder();
+                forwardExecutor = new IrisForwardExecutor(device, new RtMemory(device), settings, engineColorFormat,
+                    action -> encoder.queueForDestroy(action::run));
+                forwardOwner = ownerDevice;
                 LOGGER.info("[IrisRenderBridge] Initialized IrisForwardExecutor on VkDevice for pack '{}'", packName);
             } else {
                 forwardExecutor = IrisForwardExecutor.createForTesting();
@@ -384,6 +424,7 @@ public final class IrisRenderBridge {
             forwardGraph = null;
         }
         if (forwardGraph != full) {
+            if (forwardGraph != null && forwardOwner != null) forwardOwner.createCommandEncoder().submit();
             forwardExecutor.setGraph(full);
             forwardGraph = full;
         }
@@ -391,59 +432,33 @@ public final class IrisRenderBridge {
     }
 
     private static IrisForwardExecutor.FrameInputs buildForwardInputs(
+        IrisForwardExecutor executor, IrisWorldUniforms.Sample sample, Map<String, IrisGeometrySource.Mesh> meshes,
         long engineColorImage, long engineColorView, long depthView, int width, int height,
-        CameraRenderState camera, LevelRenderState levelState, float frameTimeCounter, int frameCounter,
-        float near, float far, float frameTime
+        WorldFrame.Camera irisCamera, float frameTimeCounter, int frameCounter, float frameTime
     ) {
-        EntityGeometryFrame entityFrame = RtEntityGeometryManager.getInstance().getCurrentFrame();
-        Map<String, IrisGeometrySource.Mesh> meshes =
-            frameGeometry.build(camera.pos.x, camera.pos.y, camera.pos.z, entityFrame);
-
-        float[] modelView = new float[16];
-        camera.viewRotationMatrix.get(modelView);
-        float[] projection = new float[16];
-        WorldTargetManager.levelProjectionOr(camera.projectionMatrix).get(projection);
-
-        float[] sunDir = {0f, 1f, 0f};
-        float[] moonDir = {0f, -1f, 0f};
-        float rainStrength = 0f;
-        float sunAngle = 0.25f;
-        float moonAngle = 0.75f;
-        if (levelState != null && levelState.skyRenderState != null) {
-            SkyRenderState sky = levelState.skyRenderState;
-            RtSky.sunDirection(sky.sunAngle, RtConfig.SUN_FLIP_X, sunDir);
-            RtSky.sunDirection(sky.moonAngle, RtConfig.SUN_FLIP_X, moonDir);
-            rainStrength = clamp01(1f - sky.rainBrightness);
-            sunAngle = dayFraction(sky.sunAngle);
-            moonAngle = dayFraction(sky.moonAngle);
-        }
-        long clock = 0L;
-        Minecraft mc = Minecraft.getInstance();
-        if (mc != null && mc.level != null) {
-            clock = mc.level.getOverworldClockTime();
-        }
-        IrisShadowMatrices.Result shadow = IrisShadowMatrices.build(sunDir, far);
-
-        Map<String, float[]> uniforms = new LinkedHashMap<>();
-        float camX = (float) camera.pos.x;
-        float camY = (float) camera.pos.y;
-        float camZ = (float) camera.pos.z;
+        var view = irisCamera.modelView();
+        float[] modelView = view.get(new float[16]);
+        float[] projection = irisCamera.projection().get(new float[16]);
+        Map<String, float[]> uniforms = executor.worldValues(sample, view, frameTime);
+        float[] light = uniforms.get("shadowLightPosition");
+        Vector3f lightWorld = irisCamera.inverseModelView().transformPosition(new Vector3f(light[0], light[1], light[2]));
+        IrisShadowMatrices.Result shadow = IrisShadowMatrices.build(
+            new float[] {lightWorld.x(), lightWorld.y(), lightWorld.z()}, irisCamera.far());
+        float camX = (float) irisCamera.x();
+        float camY = (float) irisCamera.y();
+        float camZ = (float) irisCamera.z();
         uniforms.put("cameraPosition", new float[] {camX, camY, camZ});
         uniforms.put("previousCameraPosition", new float[] {camX, camY, camZ});
-        // Iris expresses the celestial direction uniforms as a unit vector scaled by 100.
-        uniforms.put("sunPosition", scale(sunDir, 100f));
-        uniforms.put("moonPosition", scale(moonDir, 100f));
-        uniforms.put("shadowLightPosition", scale(sunDir, 100f));
-        uniforms.put("upPosition", new float[] {0f, 100f, 0f});
-        uniforms.put("worldTime", new float[] {(float) clock});
-        uniforms.put("rainStrength", new float[] {rainStrength});
-        uniforms.put("wetness", new float[] {rainStrength});
-        uniforms.put("sunAngle", new float[] {sunAngle});
-        uniforms.put("moonAngle", new float[] {moonAngle});
 
-        long atlasView = resolveAtlasView();
-        long lightmapView = 0L;
-        if (!lightmapFallbackLogged) {
+        Minecraft mc = Minecraft.getInstance();
+        AbstractTexture atlas = mc.getTextureManager().getTexture(TextureAtlas.LOCATION_BLOCKS);
+        var atlasTextureView = atlas == null ? null : atlas.getTextureView();
+        long atlasView = WorldTargetManager.extractVkImageView(atlasTextureView);
+        if (atlasTextureView != null) {
+            uniforms.put("atlasSize", new float[] {atlasTextureView.getWidth(0), atlasTextureView.getHeight(0)});
+        }
+        long lightmapView = WorldTargetManager.extractVkImageView(mc.gameRenderer.levelLightmap());
+        if (lightmapView == 0L && !lightmapFallbackLogged) {
             LOGGER.info("[IrisRenderBridge] lightmap view unavailable; binding white fallback (pack lightmap sampling disabled)");
             lightmapFallbackLogged = true;
         }
@@ -451,35 +466,8 @@ public final class IrisRenderBridge {
         return new IrisForwardExecutor.FrameInputs(
             meshes, modelView, projection, shadow.modelView(), shadow.projection(), uniforms,
             engineColorImage, engineColorView, depthView, atlasView, lightmapView, width, height,
-            frameTimeCounter, frameCounter, near, far, frameTime
+            frameTimeCounter, frameCounter, irisCamera.near(), irisCamera.far(), frameTime
         );
-    }
-
-    private static long resolveAtlasView() {
-        try {
-            Minecraft mc = Minecraft.getInstance();
-            if (mc == null) {
-                return 0L;
-            }
-            AbstractTexture atlas = mc.getTextureManager().getTexture(TextureAtlas.LOCATION_BLOCKS);
-            return atlas != null ? WorldTargetManager.extractVkImageView(atlas.getTextureView()) : 0L;
-        } catch (Throwable t) {
-            return 0L;
-        }
-    }
-
-    private static float clamp01(float x) {
-        return Math.max(0f, Math.min(1f, x));
-    }
-
-    private static float[] scale(float[] v, float s) {
-        return new float[] {v[0] * s, v[1] * s, v[2] * s};
-    }
-
-    // Vanilla sunAngle is radians with 0 at noon; the Iris sunAngle uniform is the 0..1 day fraction with 0 at sunrise.
-    private static float dayFraction(float angleRadians) {
-        float f = (float) (angleRadians / (2.0 * Math.PI) + 0.25);
-        return f - (float) Math.floor(f);
     }
 
     private static VulkanDevice owner;
@@ -491,8 +479,9 @@ public final class IrisRenderBridge {
     /** Target whose views the owned graph borrows; null means unknown, so any target closing retires. */
     private static RenderTarget ownedTarget;
     private static Object worldIdentity;
+    private static ShaderHostSelector.Selection frameSelection;
     private static boolean failed, cleanupBroken;
-    private static String runtimeStatus = "Experimental post host disabled";
+    private static String runtimeStatus = "No fullscreen Iris post graph selected";
 
     public static String runtimeStatus() { return runtimeStatus; }
 
@@ -506,21 +495,23 @@ public final class IrisRenderBridge {
             runtimeStatus = selection.requestedStatus().detail();
         boolean worldChanged = worldIdentity != world;
         boolean irisActive = selection != null && selection.active() == ShaderHostKind.IRIS;
-        if (worldChanged || world == null || !Boolean.getBoolean("bedray.iris.post") || !irisActive) {
+        IrisShaderHost irisHost = irisActive ? ShaderHosts.iris() : null;
+        if (worldChanged || world == null || irisHost == null || irisHost.activeGraph() == null) {
             retire();
         }
-        if (worldChanged) {
+        if (worldChanged || frameSelection != selection) {
             worldIdentity = world;
+            frameSelection = selection;
             // A dimension change always arrives as a new client level, so the resources above are already retired;
             // here the host switches to the program folder Iris uses for that dimension (world0, world-1, ...).
-            if (world instanceof net.minecraft.world.level.Level level) {
-                var host = ShaderHosts.iris();
-                if (host != null) host.selectDimension(level.dimension().identifier().toString());
+            if (irisHost != null && world instanceof net.minecraft.world.level.Level level) {
+                irisHost.selectDimension(level.dimension().identifier().toString());
             }
         }
     }
 
     public static void onDeviceClose(VulkanDevice device) {
+        if (forwardOwner == device) teardownForward();
         if (owner == device) retire();
         io.github.andrexarlay.vulkancompat.shaderhost.rtpipeline.RtPipelineRuntime.onDeviceClose(device);
         WorldFrames.invalidateDevice(device);
@@ -548,13 +539,14 @@ public final class IrisRenderBridge {
 
     public static boolean renderFrame(RenderTarget target, CameraRenderState camera, WorldFrame.Renderer renderer) {
         if (failed || cleanupBroken || !Boolean.getBoolean("bedray.iris.post") || ShaderHosts.active() != ShaderHostKind.IRIS) return false;
+        IrisShaderHost host = ShaderHosts.iris();
+        IrisPassGraph graph = host == null ? null : host.activeGraph();
+        if (graph == null) return false;
         var device = VulkanCapabilityChecker.getVulkanDevice();
         if (device == null) return false;
         try {
-            IrisShaderHost host = ShaderHosts.iris();
-            IrisPassGraph graph = host == null ? null : host.activeGraph();
             // World state is read once per frame from the live game, only when some program reads a world uniform.
-            pendingWorld = graph != null && !graph.worldUsed().isEmpty() ? IrisWorldCapture.capture(camera) : null;
+            pendingWorld = !graph.worldUsed().isEmpty() ? IrisWorldCapture.capture(camera) : null;
             return renderFrame(WorldFrameCapture.capture(device, target, camera, renderer), target);
         }
         catch (IllegalArgumentException | IllegalStateException error) {
@@ -578,9 +570,7 @@ public final class IrisRenderBridge {
 
     /** The optional target identity belongs to resources that are actually prepared, including failed recordings. */
     private static boolean renderFrame(WorldFrame frame, RenderTarget target) {
-        if (failed || cleanupBroken || !Boolean.getBoolean("bedray.iris.post")
-            || ShaderHosts.active()
-                != ShaderHostKind.IRIS) return false;
+        if (failed || cleanupBroken || ShaderHosts.active() != ShaderHostKind.IRIS) return false;
         IrisShaderHost host = ShaderHosts.iris();
         IrisPassGraph graph = host == null ? null : host.activeGraph();
         if (graph == null || frame == null) return false;

@@ -1,5 +1,10 @@
 package io.github.andrexarlay.vulkancompat.shaderhost.pack;
 
+import io.github.andrexarlay.vulkancompat.shaderhost.glsl.IrisPropertiesPreprocessor;
+import io.github.andrexarlay.vulkancompat.shaderhost.glsl.SpirvCompiler;
+import io.github.andrexarlay.vulkancompat.shaderhost.iris.IrisPackOptions;
+import io.github.andrexarlay.vulkancompat.shaderhost.iris.IrisStandardMacros;
+
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
@@ -53,13 +58,61 @@ public final class IrisPackSettings {
     }
 
     public static IrisPackSettings parse(PackSource src, PackReport report) throws IOException {
+        return parse(src, report, IrisPackOptions.Request.defaults());
+    }
+
+    public static IrisPackSettings parse(PackSource src, PackReport report, IrisPackOptions.Request request) throws IOException {
         String entry = report.shadersRoot() + "shaders.properties";
-        PackProperties props = src.entries().contains(entry)
-            ? PackProperties.parse(new String(src.read(entry), StandardCharsets.UTF_8))
-            : PackProperties.empty();
-        IrisPackSettings base = parse(props, report.dimensions().keySet(), scanOptionDefaults(src, optionNames(props)));
-        Map<String, IrisCustomTextures.Pixels> textures = IrisCustomTextures.load(src, report.shadersRoot(), base);
-        return new IrisPackSettings(base.props, base.dimensionFolders, base.profile, base.options, textures);
+        String raw = src.entries().contains(entry) ? new String(src.read(entry), StandardCharsets.UTF_8) : "";
+        PackProperties rawProps = PackProperties.parse(raw);
+        Set<String> names = optionNames(rawProps);
+        raw.lines().map(String::strip).filter(line -> PROPERTY_CONDITION.matcher(line).find()).forEach(line -> {
+            var identifiers = IDENT.matcher(line.substring(line.indexOf('#') + 1));
+            while (identifiers.find()) names.add(identifiers.group());
+        });
+        Map<String, String> defaults = scanOptionDefaults(src, names);
+        String activeProfile = request.profile() == null ? parse(rawProps, report.dimensions().keySet()).profile() : request.profile();
+        Map<String, String> saved = new LinkedHashMap<>();
+        for (var override : request.overrides().entrySet()) {
+            if (!defaults.containsKey(override.getKey())) continue;
+            String value = override.getValue();
+            if (!OPTION_VALUE.matcher(value).matches()) {
+                throw new PackScanException("Unsupported value for shader option " + override.getKey());
+            }
+            saved.put(override.getKey(), value);
+        }
+        PackProperties props = rawProps;
+        Map<String, String> options = new LinkedHashMap<>(defaults);
+        applyProfile(props, activeProfile, options, 0);
+        options.putAll(saved);
+        if (report.propertiesConditional()) {
+            try {
+                boolean stable = false;
+                for (int attempt = 0; attempt < 8; attempt++) {
+                    Map<String, String> macros = IrisStandardMacros.rasterMacros();
+                    macros.put("true", "1");
+                    macros.put("false", "0");
+                    options.forEach((name, value) -> {
+                        if (!"false".equalsIgnoreCase(value)) macros.put(name, "true".equalsIgnoreCase(value) ? "1" : value);
+                    });
+                    props = IrisPropertiesPreprocessor.read(raw, macros);
+                    Map<String, String> next = new LinkedHashMap<>(defaults);
+                    applyProfile(props, activeProfile, next, 0);
+                    next.putAll(saved);
+                    if (next.equals(options)) {
+                        stable = true;
+                        break;
+                    }
+                    options = next;
+                }
+                if (!stable) throw new PackScanException("Conditional shader properties did not stabilize");
+            } catch (SpirvCompiler.SpirvCompileException error) {
+                throw new PackScanException("Cannot preprocess shaders.properties: " + error.errorLog());
+            }
+        }
+        IrisPackSettings base = new IrisPackSettings(props, Set.copyOf(report.dimensions().keySet()), activeProfile, Map.copyOf(options));
+        return new IrisPackSettings(base.props, base.dimensionFolders, base.profile, base.options,
+            IrisCustomTextures.load(src, report.shadersRoot(), base));
     }
 
     private static void applyProfile(PackProperties props, String name, Map<String, String> options, int depth) {
@@ -84,12 +137,14 @@ public final class IrisPackSettings {
     private static final Pattern DEFINE_DECL = Pattern.compile("^\\s*(//\\s*)?#define\\s+([A-Za-z_]\\w*)\\b[ \\t]*(.*)$");
     private static final Pattern CONST_DECL = Pattern.compile("^\\s*const\\s+\\w+\\s+([A-Za-z_]\\w*)\\s*=\\s*([^;]+);");
     private static final Pattern IDENT = Pattern.compile("[A-Za-z_]\\w*");
+    private static final Pattern PROPERTY_CONDITION = Pattern.compile("^#\\s*(?:if|ifdef|ifndef|elif)\\b");
+    private static final Pattern OPTION_VALUE = Pattern.compile("[-+A-Za-z0-9_.]{1,128}");
 
     /** Option names the pack exposes: {@code screen.*}/{@code sliders.*} tokens plus {@code program.*.enabled} operands. */
     private static Set<String> optionNames(PackProperties props) {
         Set<String> names = new LinkedHashSet<>();
         for (String key : props.keys()) {
-            if (key.startsWith("screen.") || key.startsWith("sliders.")) {
+            if (key.equals("screen") || key.startsWith("screen.") || key.equals("sliders") || key.startsWith("sliders.")) {
                 for (String val : props.all(key)) {
                     for (String tok : val.split("\\s+")) {
                         if (IDENT.matcher(tok).matches()) names.add(tok);
@@ -124,7 +179,7 @@ public final class IrisPackSettings {
                 if (d.matches()) {
                     String name = d.group(2);
                     if (optionNames.contains(name)) {
-                        String val = d.group(3).trim();
+                        String val = d.group(3).split("//", 2)[0].trim();
                         defaults.putIfAbsent(name, d.group(1) != null ? "false" : (val.isEmpty() ? "true" : val));
                     }
                     continue;
@@ -148,6 +203,19 @@ public final class IrisPackSettings {
 
     public boolean optionBool(String name) {
         return "true".equalsIgnoreCase(options.get(name));
+    }
+
+    public Set<String> declaredResources(String prefix) {
+        return props.keys().stream().filter(key -> key.startsWith(prefix))
+            .map(key -> key.substring(prefix.length())).collect(java.util.stream.Collectors.toCollection(java.util.TreeSet::new));
+    }
+
+    public Set<String> requiredFeatures() {
+        Set<String> required = new java.util.TreeSet<>();
+        for (String value : props.all("iris.features.required")) {
+            for (String feature : value.split("\\s+")) if (!feature.isEmpty()) required.add(feature);
+        }
+        return required;
     }
 
     public boolean isProgramEnabled(String dimension, String program) {

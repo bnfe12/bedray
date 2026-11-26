@@ -30,6 +30,9 @@ public final class GlslPreprocessor {
     private static final Pattern DEFINE_OBJ = Pattern.compile("^(\\w+)\\s*(.*)$");
     private static final Pattern DEFINE_FN = Pattern.compile("^(\\w+)\\(([^)]*)\\)\\s*(.*)$");
     private static final Pattern TARGETS_COMMENT = Pattern.compile("/\\*\\s*(?:DRAWBUFFERS|RENDERTARGETS)\\s*:[0-9, ]*\\*/");
+    private static final Pattern COMMENT_TARGET_CONST = Pattern.compile(
+        "^\\s*(const\\s+(?:int|bool|vec4)\\s+(?:colortex\\d+|gcolor|gdepth|gnormal|composite|gaux[1-4])"
+            + "(?:Format|Clear(?:Color)?|MipmapEnabled)\\s*=.+;).*$");
     private static final Pattern DEFINED = Pattern.compile("\\bdefined\\s*(?:\\(\\s*(\\w+)\\s*\\)|(\\w+))");
 
     private GlslPreprocessor() {}
@@ -304,9 +307,16 @@ public final class GlslPreprocessor {
                     if (TARGETS_COMMENT.matcher(comment).matches()) {
                         sb.append(comment);
                     } else {
-                        for (int k = i; k < end; k++) {
-                            char b = source.charAt(k);
-                            sb.append(b == '\n' ? '\n' : ' ');
+                        String[] lines = comment.split("\\n", -1);
+                        for (int line = 0; line < lines.length; line++) {
+                            if (line != 0) sb.append('\n');
+                            // Iris permits buffer directives in a block comment on their own lines.
+                            Matcher directive = COMMENT_TARGET_CONST.matcher(lines[line]);
+                            if (line != 0 && directive.matches()) {
+                                sb.append(IrisSourcePreprocessor.CONST_MARKER).append(directive.group(1));
+                            } else {
+                                sb.append(" ".repeat(lines[line].length()));
+                            }
                         }
                     }
                     i = end;

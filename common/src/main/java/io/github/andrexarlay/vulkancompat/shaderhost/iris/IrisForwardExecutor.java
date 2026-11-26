@@ -15,6 +15,8 @@ import org.lwjgl.system.MemoryUtil;
 import org.lwjgl.vulkan.KHRDynamicRendering;
 import org.lwjgl.vulkan.VK10;
 import org.lwjgl.vulkan.VK13;
+import org.lwjgl.vulkan.VkClearColorValue;
+import org.lwjgl.vulkan.VkClearDepthStencilValue;
 import org.lwjgl.vulkan.VkCommandBuffer;
 import org.lwjgl.vulkan.VkDescriptorBufferInfo;
 import org.lwjgl.vulkan.VkDescriptorImageInfo;
@@ -24,8 +26,12 @@ import org.lwjgl.vulkan.VkDescriptorSetAllocateInfo;
 import org.lwjgl.vulkan.VkDescriptorSetLayoutBinding;
 import org.lwjgl.vulkan.VkDescriptorSetLayoutCreateInfo;
 import org.lwjgl.vulkan.VkDevice;
+import org.lwjgl.vulkan.VkFormatProperties;
 import org.lwjgl.vulkan.VkGraphicsPipelineCreateInfo;
+import org.lwjgl.vulkan.VkImageBlit;
 import org.lwjgl.vulkan.VkImageCopy;
+import org.lwjgl.vulkan.VkImageSubresourceRange;
+import org.lwjgl.vulkan.VkMemoryBarrier;
 import org.lwjgl.vulkan.VkBufferImageCopy;
 import org.lwjgl.vulkan.VkPipelineColorBlendAttachmentState;
 import org.lwjgl.vulkan.VkPipelineColorBlendStateCreateInfo;
@@ -63,6 +69,7 @@ import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
 import java.util.TreeSet;
+import java.util.function.Consumer;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
@@ -76,6 +83,14 @@ import java.util.regex.Pattern;
  * and shadowtex1 samples shadowtex0 (single depth pass); a custom pack texture whose file is missing/undecodable binds white.
  */
 public final class IrisForwardExecutor implements AutoCloseable {
+    /** Only set by the Iris autotest while capturing an intermediate target. */
+    public record Inspection(String pass, int target) {}
+
+    private static volatile Inspection inspection;
+
+    public static void inspectForAutotest(Inspection request) {
+        inspection = request;
+    }
 
     private static final Logger LOGGER = LoggerFactory.getLogger("Bedray/IrisForwardExecutor");
 
@@ -129,8 +144,10 @@ public final class IrisForwardExecutor implements AutoCloseable {
     private final RtMemory memory;
     private final IrisPackSettings settings;
     private IrisTargets targets;
+    private IrisWorldUniforms.Smoothing worldSmoothing;
 
     private long linearSampler;
+    private long mipSampler;
     private long nearestSampler;
     private long compareSampler;
     private IrisExpressionUniforms expressions;
@@ -142,7 +159,7 @@ public final class IrisForwardExecutor implements AutoCloseable {
     private RtMemory.Buf[][] uboBufs;
     private int maxSamplerBinding = 26;
 
-    private RtMemory.Img[][] colortex;
+    private IrisImage[][] colortex;
     private RtMemory.Img[] depth;
     private RtMemory.Img[] shadowDepth;
     private RtMemory.Img[] shadowColor;
@@ -157,10 +174,16 @@ public final class IrisForwardExecutor implements AutoCloseable {
     private final Map<Integer, String> customNames = new LinkedHashMap<>();
     private final Map<Integer, RtMemory.Img> customImages = new LinkedHashMap<>();
 
-    public IrisForwardExecutor(VkDevice device, RtMemory memory, IrisPackSettings settings) {
+    private final Consumer<Runnable> destroyAfterSubmit;
+    private final int engineColorFormat;
+
+    public IrisForwardExecutor(VkDevice device, RtMemory memory, IrisPackSettings settings, int engineColorFormat,
+                               Consumer<Runnable> destroyAfterSubmit) {
         this.device = Objects.requireNonNull(device, "device");
         this.memory = Objects.requireNonNull(memory, "memory");
         this.settings = Objects.requireNonNull(settings, "settings");
+        this.destroyAfterSubmit = Objects.requireNonNull(destroyAfterSubmit, "destroyAfterSubmit");
+        this.engineColorFormat = engineColorFormat;
         this.targets = IrisTargets.create(settings);
         this.expressions = new IrisExpressionUniforms(settings);
         for (int i = 0; i < FRAME_SLOTS; i++) {
@@ -173,6 +196,8 @@ public final class IrisForwardExecutor implements AutoCloseable {
         this.device = null;
         this.memory = null;
         this.settings = null;
+        this.destroyAfterSubmit = null;
+        this.engineColorFormat = VK10.VK_FORMAT_UNDEFINED;
         for (int i = 0; i < FRAME_SLOTS; i++) {
             meshBufRing.add(new ArrayList<>());
         }
@@ -198,7 +223,11 @@ public final class IrisForwardExecutor implements AutoCloseable {
                 .maxLod(0.0f);
             RtFailure.check(VK10.vkCreateSampler(device, si, null, p), "iris_fwd_linear_sampler");
             linearSampler = p.get(0);
-            si.magFilter(VK10.VK_FILTER_NEAREST).minFilter(VK10.VK_FILTER_NEAREST);
+            si.mipmapMode(VK10.VK_SAMPLER_MIPMAP_MODE_LINEAR).maxLod(VK10.VK_LOD_CLAMP_NONE);
+            RtFailure.check(VK10.vkCreateSampler(device, si, null, p), "iris_fwd_mip_sampler");
+            mipSampler = p.get(0);
+            si.magFilter(VK10.VK_FILTER_NEAREST).minFilter(VK10.VK_FILTER_NEAREST)
+                .mipmapMode(VK10.VK_SAMPLER_MIPMAP_MODE_NEAREST).maxLod(0.0f);
             RtFailure.check(VK10.vkCreateSampler(device, si, null, p), "iris_fwd_nearest_sampler");
             nearestSampler = p.get(0);
             si.compareEnable(true).compareOp(VK10.VK_COMPARE_OP_LESS_OR_EQUAL);
@@ -217,7 +246,8 @@ public final class IrisForwardExecutor implements AutoCloseable {
             throw new IllegalArgumentException("graph not successful: " + result.status().detail());
         }
         this.graph = result;
-        this.targets = settings != null ? IrisTargets.create(settings) : null;
+        this.targets = settings != null ? IrisTargets.create(settings, result.passes()) : null;
+        worldSmoothing = targets == null ? null : new IrisWorldUniforms.Smoothing(targets.worldConstants());
         this.customNames.clear();
         if (settings != null) {
             int b = IrisUniforms.GB_CUSTOM_BINDING_BASE;
@@ -300,7 +330,9 @@ public final class IrisForwardExecutor implements AutoCloseable {
                 }
             }
             for (IrisPassGraph.FullPass pass : result.passes()) {
-                pipelines.put(pass.name(), createPipeline(stack, pass));
+                try (MemoryStack pipelineStack = MemoryStack.stackPush()) {
+                    pipelines.put(pass.name(), createPipeline(pipelineStack, pass));
+                }
             }
         } catch (Throwable t) {
             cleanup();
@@ -349,10 +381,11 @@ public final class IrisForwardExecutor implements AutoCloseable {
         VkShaderModuleCreateInfo vm = VkShaderModuleCreateInfo.calloc(stack).sType$Default().pCode(vSpv);
         RtFailure.check(VK10.vkCreateShaderModule(device, vm, null, p), "iris_fwd_vmod:" + pass.name());
         long vMod = p.get(0);
-        VkShaderModuleCreateInfo fm = VkShaderModuleCreateInfo.calloc(stack).sType$Default().pCode(fSpv);
-        RtFailure.check(VK10.vkCreateShaderModule(device, fm, null, p), "iris_fwd_fmod:" + pass.name());
-        long fMod = p.get(0);
+        long fMod = VK10.VK_NULL_HANDLE;
         try {
+            VkShaderModuleCreateInfo fm = VkShaderModuleCreateInfo.calloc(stack).sType$Default().pCode(fSpv);
+            RtFailure.check(VK10.vkCreateShaderModule(device, fm, null, p), "iris_fwd_fmod:" + pass.name());
+            fMod = p.get(0);
             VkPipelineShaderStageCreateInfo.Buffer stages = VkPipelineShaderStageCreateInfo.calloc(2, stack);
             stages.get(0).sType$Default().stage(VK10.VK_SHADER_STAGE_VERTEX_BIT).module(vMod).pName(stack.UTF8("main"));
             stages.get(1).sType$Default().stage(VK10.VK_SHADER_STAGE_FRAGMENT_BIT).module(fMod).pName(stack.UTF8("main"));
@@ -407,7 +440,12 @@ public final class IrisForwardExecutor implements AutoCloseable {
 
             int[] formats = new int[dbs.size()];
             for (int i = 0; i < dbs.size(); i++) {
-                formats[i] = targets.colors().get(dbs.get(i)).vkFormat();
+                int index = dbs.get(i);
+                formats[i] = switch (pass.family()) {
+                    case FINAL -> engineColorFormat;
+                    case SHADOW -> targets.shadowColors().get(index).vkFormat();
+                    default -> targets.colors().get(index).vkFormat();
+                };
                 if (formats[i] < 0) {
                     throw new RtFailure("iris_fwd_format:" + pass.name(), "colortex" + dbs.get(i) + " format unknown");
                 }
@@ -438,7 +476,7 @@ public final class IrisForwardExecutor implements AutoCloseable {
             return p.get(0);
         } finally {
             VK10.vkDestroyShaderModule(device, vMod, null);
-            VK10.vkDestroyShaderModule(device, fMod, null);
+            if (fMod != VK10.VK_NULL_HANDLE) VK10.vkDestroyShaderModule(device, fMod, null);
         }
     }
 
@@ -489,23 +527,37 @@ public final class IrisForwardExecutor implements AutoCloseable {
         targets.setSize(width, height);
         int usage = VK10.VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT | VK10.VK_IMAGE_USAGE_SAMPLED_BIT
             | VK10.VK_IMAGE_USAGE_TRANSFER_DST_BIT | VK10.VK_IMAGE_USAGE_TRANSFER_SRC_BIT;
-        colortex = new RtMemory.Img[targets.colorCount()][2];
+        colortex = new IrisImage[targets.colorCount()][2];
         for (int i = 0; i < targets.colorCount(); i++) {
             int fmt = targets.colors().get(i).vkFormat();
             if (fmt < 0) {
                 throw new RtFailure("iris_fwd_colortex_format", "colortex" + i + " format " + targets.colors().get(i).format());
             }
-            colortex[i][0] = memory.createImage("iris_colortex" + i + "_a", width, height, fmt, usage);
-            colortex[i][1] = memory.createImage("iris_colortex" + i + "_b", width, height, fmt, usage);
+            int levels = targets.needsMips(i) ? IrisImage.fullChain(width, height) : 1;
+            if (levels > 1) {
+                try (MemoryStack stack = MemoryStack.stackPush()) {
+                    var properties = VkFormatProperties.calloc(stack);
+                    VK10.vkGetPhysicalDeviceFormatProperties(device.getPhysicalDevice(), fmt, properties);
+                    int required = VK10.VK_FORMAT_FEATURE_BLIT_SRC_BIT | VK10.VK_FORMAT_FEATURE_BLIT_DST_BIT
+                        | VK10.VK_FORMAT_FEATURE_SAMPLED_IMAGE_FILTER_LINEAR_BIT;
+                    if ((properties.optimalTilingFeatures() & required) != required) {
+                        throw new RtFailure("iris_fwd_mip_format", "colortex" + i + " cannot generate linear mipmaps");
+                    }
+                }
+            }
+            colortex[i][0] = IrisImage.create(device, "iris_colortex" + i + "_a", width, height, fmt, levels, usage);
+            colortex[i][1] = IrisImage.create(device, "iris_colortex" + i + "_b", width, height, fmt, levels, usage);
         }
-        int depthUsage = VK10.VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT | VK10.VK_IMAGE_USAGE_SAMPLED_BIT;
+        int depthUsage = VK10.VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT | VK10.VK_IMAGE_USAGE_SAMPLED_BIT
+            | VK10.VK_IMAGE_USAGE_TRANSFER_DST_BIT;
         depth = new RtMemory.Img[targets.depths().size()];
         for (int i = 0; i < depth.length; i++) {
-            depth[i] = memory.createImage("iris_depthtex" + i, width, height, D32, depthUsage);
+            depth[i] = memory.createImage("iris_depthtex" + i, width, height, D32, depthUsage, VK10.VK_IMAGE_ASPECT_DEPTH_BIT);
         }
         shadowDepth = new RtMemory.Img[targets.shadowDepths().size()];
         for (int i = 0; i < shadowDepth.length; i++) {
-            shadowDepth[i] = memory.createImage("iris_shadowtex" + i, SHADOW_SIZE, SHADOW_SIZE, D32, depthUsage);
+            shadowDepth[i] = memory.createImage("iris_shadowtex" + i, SHADOW_SIZE, SHADOW_SIZE, D32, depthUsage,
+                VK10.VK_IMAGE_ASPECT_DEPTH_BIT);
         }
         shadowColor = new RtMemory.Img[targets.shadowColors().size()];
         for (int i = 0; i < shadowColor.length; i++) {
@@ -529,10 +581,10 @@ public final class IrisForwardExecutor implements AutoCloseable {
 
     private void destroyImages() {
         if (colortex != null) {
-            for (RtMemory.Img[] pair : colortex) {
-                for (RtMemory.Img img : pair) {
+            for (IrisImage[] pair : colortex) {
+                for (IrisImage img : pair) {
                     if (img != null) {
-                        memory.destroy(img);
+                        img.destroy(device);
                     }
                 }
             }
@@ -624,18 +676,23 @@ public final class IrisForwardExecutor implements AutoCloseable {
                 transitionAll(cmd);
                 uploadWhite(cmd, stack);
                 uploadCustomTextures(cmd, stack);
-                imagesInitialized = true;
             }
-            List<IrisPassGraph.FullPass> passes = graph.passes();
-            for (int i = 0; i < passes.size(); i++) {
+            clearFrameTargets(cmd, stack, in, !imagesInitialized);
+            imagesInitialized = true;
+        }
+
+        List<IrisPassGraph.FullPass> passes = graph.passes();
+        Inspection inspect = inspection;
+        for (int i = 0; i < passes.size(); i++) {
+            try (MemoryStack stack = MemoryStack.stackPush()) {
                 IrisPassGraph.FullPass pass = passes.get(i);
                 fillUbo(slot, i, pass, baseUniforms, extra);
-                updateDescriptors(stack, slot, i, pass, in);
-            }
-
-            boolean firstGeometry = true;
-            for (int i = 0; i < passes.size(); i++) {
-                IrisPassGraph.FullPass pass = passes.get(i);
+                Set<Integer> mipmapped = targets.mipmapped(pass.name());
+                for (int target : mipmapped) {
+                    if (target < colortex.length) IrisPostExecutor.generateMips(cmd, colortex[target][targets.readIndex(target)]);
+                }
+                // Each pass owns its descriptor set. Snapshot target banks after the previous pass flipped them.
+                updateDescriptors(stack, slot, i, pass, in, mipmapped);
                 Long pipe = pipelines.get(pass.name());
                 if (pipe == null) {
                     throw new IllegalStateException("no pipeline for " + pass.name());
@@ -643,15 +700,32 @@ public final class IrisForwardExecutor implements AutoCloseable {
                 if (pass.family() == ProgramName.Family.SHADOW) {
                     recordShadow(cmd, stack, pass, pipe, slot, i, gpuMeshes);
                 } else if (!pass.fullscreen()) {
-                    recordGeometry(cmd, stack, pass, pipe, slot, i, gpuMeshes, firstGeometry);
-                    firstGeometry = false;
+                    recordGeometry(cmd, stack, pass, pipe, slot, i, gpuMeshes);
                 } else {
                     recordFullscreen(cmd, stack, pass, pipe, slot, i, in);
                 }
                 VkBarriers.fullMemoryBarrier(cmd);
+                if (inspect != null && pass.name().equals(inspect.pass())
+                        && inspect.target() >= 0 && inspect.target() < colortex.length) {
+                    if (pass.family() != ProgramName.Family.FINAL) {
+                        inspectTarget(cmd, stack, in, inspect.target());
+                    }
+                    break;
+                }
             }
         }
         return true;
+    }
+
+    private void inspectTarget(VkCommandBuffer cmd, MemoryStack stack, FrameInputs in, int target) {
+        var region = VkImageBlit.calloc(1, stack);
+        region.srcSubresource().aspectMask(VK10.VK_IMAGE_ASPECT_COLOR_BIT).layerCount(1);
+        region.dstSubresource().aspectMask(VK10.VK_IMAGE_ASPECT_COLOR_BIT).layerCount(1);
+        region.srcOffsets().get(1).set(in.width(), in.height(), 1);
+        region.dstOffsets().get(1).set(in.width(), in.height(), 1);
+        long image = colortex[target][targets.readIndex(target)].image;
+        VK10.vkCmdBlitImage(cmd, image, VK10.VK_IMAGE_LAYOUT_GENERAL, in.engineColorImage(), VK10.VK_IMAGE_LAYOUT_GENERAL,
+            region, VK10.VK_FILTER_NEAREST);
     }
 
     private Map<String, GpuMesh> uploadMeshes(Map<String, IrisGeometrySource.Mesh> meshes, int slot) {
@@ -769,13 +843,15 @@ public final class IrisForwardExecutor implements AutoCloseable {
         }
     }
 
-    private long viewForBinding(int binding, FrameInputs in) {
-        if (binding == 0) {
-            return colortex[0][targets.readIndex(0)].view;
-        }
-        if (binding >= 2 && binding <= 16) {
-            int i = binding - 1;
-            return colortex[i][targets.readIndex(i)].view;
+    private static int colorTargetForBinding(int binding) {
+        return binding == 0 ? 0 : binding >= 2 && binding <= 16 ? binding - 1 : -1;
+    }
+
+    private long viewForBinding(int binding, FrameInputs in, boolean mipmapped) {
+        int target = colorTargetForBinding(binding);
+        if (target >= 0) {
+            IrisImage image = colortex[target][targets.readIndex(target)];
+            return mipmapped ? image.fullView : image.baseView;
         }
         return switch (binding) {
             case 1, 17, 18 -> depth[0].view;
@@ -798,7 +874,8 @@ public final class IrisForwardExecutor implements AutoCloseable {
         };
     }
 
-    private void updateDescriptors(MemoryStack stack, int slot, int passIdx, IrisPassGraph.FullPass pass, FrameInputs in) {
+    private void updateDescriptors(MemoryStack stack, int slot, int passIdx, IrisPassGraph.FullPass pass, FrameInputs in,
+                                   Set<Integer> mipmapped) {
         long dSet = descriptorSets[slot][passIdx];
         Set<Integer> bindings = new TreeSet<>(pass.allSamplerBindings());
         Set<Integer> shadow = shadowSamplerBindings.getOrDefault(pass.name(), Set.of());
@@ -807,8 +884,9 @@ public final class IrisForwardExecutor implements AutoCloseable {
         int i = 0;
         for (int b : bindings) {
             boolean depth = b == 1 || b == 17 || b == 18 || b == 19 || b == 20;
-            long sampler = shadow.contains(b) ? compareSampler : (depth ? nearestSampler : linearSampler);
-            imgs.get(i).sampler(sampler).imageView(viewForBinding(b, in))
+            boolean mips = mipmapped.contains(colorTargetForBinding(b));
+            long sampler = shadow.contains(b) ? compareSampler : depth ? nearestSampler : mips ? mipSampler : linearSampler;
+            imgs.get(i).sampler(sampler).imageView(viewForBinding(b, in, mips))
                 .imageLayout(VK10.VK_IMAGE_LAYOUT_GENERAL);
             writes.get(i).sType$Default().dstSet(dSet).dstBinding(b)
                 .descriptorType(VK10.VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER).descriptorCount(1).pImageInfo(imgs.slice(i, 1));
@@ -822,11 +900,8 @@ public final class IrisForwardExecutor implements AutoCloseable {
     }
 
     private void transitionAll(VkCommandBuffer cmd) {
-        for (RtMemory.Img[] pair : colortex) {
-            for (RtMemory.Img img : pair) {
-                VkBarriers.transition(cmd, img.image, VK10.VK_IMAGE_ASPECT_COLOR_BIT,
-                    VK10.VK_IMAGE_LAYOUT_UNDEFINED, VK10.VK_IMAGE_LAYOUT_GENERAL);
-            }
+        for (IrisImage[] pair : colortex) {
+            for (IrisImage img : pair) img.initialize(cmd);
         }
         for (RtMemory.Img img : depth) {
             VkBarriers.transition(cmd, img.image, VK10.VK_IMAGE_ASPECT_DEPTH_BIT,
@@ -840,6 +915,49 @@ public final class IrisForwardExecutor implements AutoCloseable {
             VkBarriers.transition(cmd, img.image, VK10.VK_IMAGE_ASPECT_COLOR_BIT,
                 VK10.VK_IMAGE_LAYOUT_UNDEFINED, VK10.VK_IMAGE_LAYOUT_GENERAL);
         }
+    }
+
+    private void clearFrameTargets(VkCommandBuffer cmd, MemoryStack stack, FrameInputs in, boolean initial) {
+        var range = VkImageSubresourceRange.calloc(1, stack);
+        range.get(0).aspectMask(VK10.VK_IMAGE_ASPECT_COLOR_BIT).levelCount(1).layerCount(1);
+        var color = VkClearColorValue.calloc(stack);
+        for (int target = 0; target < colortex.length; target++) {
+            var directive = targets.directives(target);
+            if (initial || directive.clear()) {
+                float[] value = directive.clearColor();
+                float[] fog = in.uniforms().get("fogColor");
+                if (target == 0 && !directive.explicitClearColor() && fog != null) {
+                    value = new float[] {fog[0], fog[1], fog[2], 1f};
+                }
+                color.float32(0, value[0]).float32(1, value[1]).float32(2, value[2]).float32(3, value[3]);
+                for (IrisImage image : colortex[target]) {
+                    range.get(0).levelCount(initial ? image.levels : 1);
+                    VK10.vkCmdClearColorImage(cmd, image.image, VK10.VK_IMAGE_LAYOUT_GENERAL, color, range);
+                }
+            }
+        }
+        range.get(0).levelCount(1);
+        color.float32(0, 1f).float32(1, 1f).float32(2, 1f).float32(3, 1f);
+        for (RtMemory.Img image : shadowColor) {
+            VK10.vkCmdClearColorImage(cmd, image.image, VK10.VK_IMAGE_LAYOUT_GENERAL, color, range);
+        }
+        range.get(0).aspectMask(VK10.VK_IMAGE_ASPECT_DEPTH_BIT);
+        var depthClear = VkClearDepthStencilValue.calloc(stack).depth(1f).stencil(0);
+        for (RtMemory.Img image : depth) {
+            VK10.vkCmdClearDepthStencilImage(cmd, image.image, VK10.VK_IMAGE_LAYOUT_GENERAL, depthClear, range);
+        }
+        for (RtMemory.Img image : shadowDepth) {
+            VK10.vkCmdClearDepthStencilImage(cmd, image.image, VK10.VK_IMAGE_LAYOUT_GENERAL, depthClear, range);
+        }
+        var barrier = VkMemoryBarrier.calloc(1, stack);
+        barrier.get(0).sType$Default().srcAccessMask(VK10.VK_ACCESS_TRANSFER_WRITE_BIT)
+            .dstAccessMask(VK10.VK_ACCESS_SHADER_READ_BIT | VK10.VK_ACCESS_COLOR_ATTACHMENT_READ_BIT
+                | VK10.VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT | VK10.VK_ACCESS_DEPTH_STENCIL_ATTACHMENT_READ_BIT
+                | VK10.VK_ACCESS_DEPTH_STENCIL_ATTACHMENT_WRITE_BIT);
+        VK10.vkCmdPipelineBarrier(cmd, VK10.VK_PIPELINE_STAGE_TRANSFER_BIT,
+            VK10.VK_PIPELINE_STAGE_VERTEX_SHADER_BIT | VK10.VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT
+                | VK10.VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT | VK10.VK_PIPELINE_STAGE_EARLY_FRAGMENT_TESTS_BIT
+                | VK10.VK_PIPELINE_STAGE_LATE_FRAGMENT_TESTS_BIT, 0, barrier, null, null);
     }
 
     private void uploadWhite(VkCommandBuffer cmd, MemoryStack stack) {
@@ -857,6 +975,7 @@ public final class IrisForwardExecutor implements AutoCloseable {
 
     private void uploadPixels(VkCommandBuffer cmd, MemoryStack stack, RtMemory.Img img, byte[] rgba, int w, int h) {
         RtMemory.Buf staging = memory.createBuffer("iris_tex_staging", rgba.length, VK10.VK_BUFFER_USAGE_TRANSFER_SRC_BIT, true);
+        destroyAfterSubmit.accept(() -> memory.destroy(staging));
         MemoryUtil.memByteBuffer(staging.mapped, rgba.length).put(rgba);
         VkBarriers.transition(cmd, img.image, VK10.VK_IMAGE_ASPECT_COLOR_BIT,
             VK10.VK_IMAGE_LAYOUT_UNDEFINED, VK10.VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL);
@@ -867,7 +986,6 @@ public final class IrisForwardExecutor implements AutoCloseable {
         VkBarriers.transition(cmd, img.image, VK10.VK_IMAGE_ASPECT_COLOR_BIT,
             VK10.VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, VK10.VK_IMAGE_LAYOUT_GENERAL);
         VkBarriers.fullMemoryBarrier(cmd);
-        memory.destroy(staging);
     }
 
     private void setViewport(MemoryStack stack, VkCommandBuffer cmd, int w, int h) {
@@ -896,14 +1014,15 @@ public final class IrisForwardExecutor implements AutoCloseable {
                               int slot, int passIdx, Map<String, GpuMesh> meshes) {
         setViewport(stack, cmd, SHADOW_SIZE, SHADOW_SIZE);
         bindPass(cmd, stack, pass, pipe, slot, passIdx);
-        VkRenderingAttachmentInfo.Buffer color = VkRenderingAttachmentInfo.calloc(1, stack);
-        color.get(0).sType$Default().imageView(shadowColor[0].view).imageLayout(VK10.VK_IMAGE_LAYOUT_GENERAL)
-            .loadOp(VK10.VK_ATTACHMENT_LOAD_OP_CLEAR).storeOp(VK10.VK_ATTACHMENT_STORE_OP_STORE)
-            .clearValue(cv -> cv.color().float32(0, 0f).float32(1, 0f).float32(2, 0f).float32(3, 0f));
+        List<Integer> buffers = pass.drawBuffers();
+        VkRenderingAttachmentInfo.Buffer color = VkRenderingAttachmentInfo.calloc(buffers.size(), stack);
+        for (int i = 0; i < buffers.size(); i++) {
+            color.get(i).sType$Default().imageView(shadowColor[buffers.get(i)].view).imageLayout(VK10.VK_IMAGE_LAYOUT_GENERAL)
+                .loadOp(VK10.VK_ATTACHMENT_LOAD_OP_LOAD).storeOp(VK10.VK_ATTACHMENT_STORE_OP_STORE);
+        }
         VkRenderingAttachmentInfo depthAtt = VkRenderingAttachmentInfo.calloc(stack).sType$Default()
             .imageView(shadowDepth[0].view).imageLayout(VK10.VK_IMAGE_LAYOUT_GENERAL)
-            .loadOp(VK10.VK_ATTACHMENT_LOAD_OP_CLEAR).storeOp(VK10.VK_ATTACHMENT_STORE_OP_STORE)
-            .clearValue(cv -> cv.depthStencil().depth(1f));
+            .loadOp(VK10.VK_ATTACHMENT_LOAD_OP_LOAD).storeOp(VK10.VK_ATTACHMENT_STORE_OP_STORE);
         VkRenderingInfo ri = VkRenderingInfo.calloc(stack).sType$Default()
             .renderArea(ra -> ra.extent().set(SHADOW_SIZE, SHADOW_SIZE)).layerCount(1)
             .pColorAttachments(color).pDepthAttachment(depthAtt);
@@ -918,7 +1037,7 @@ public final class IrisForwardExecutor implements AutoCloseable {
     }
 
     private void recordGeometry(VkCommandBuffer cmd, MemoryStack stack, IrisPassGraph.FullPass pass, long pipe,
-                                int slot, int passIdx, Map<String, GpuMesh> meshes, boolean clear) {
+                                int slot, int passIdx, Map<String, GpuMesh> meshes) {
         GpuMesh mesh = meshes.get(meshKey(pass.name()));
         if (mesh == null) {
             if (loggedSkips.add(pass.name())) {
@@ -933,17 +1052,15 @@ public final class IrisForwardExecutor implements AutoCloseable {
         for (int i = 0; i < dbs.size(); i++) {
             int db = dbs.get(i);
             colors.get(i).sType$Default()
-                .imageView(colortex[db][targets.readIndex(db)].view)
+                .imageView(colortex[db][targets.readIndex(db)].baseView)
                 .imageLayout(VK10.VK_IMAGE_LAYOUT_GENERAL)
-                .loadOp(clear ? VK10.VK_ATTACHMENT_LOAD_OP_CLEAR : VK10.VK_ATTACHMENT_LOAD_OP_LOAD)
-                .storeOp(VK10.VK_ATTACHMENT_STORE_OP_STORE)
-                .clearValue(cv -> cv.color().float32(0, 0f).float32(1, 0f).float32(2, 0f).float32(3, 0f));
+                .loadOp(VK10.VK_ATTACHMENT_LOAD_OP_LOAD)
+                .storeOp(VK10.VK_ATTACHMENT_STORE_OP_STORE);
         }
         VkRenderingAttachmentInfo depthAtt = VkRenderingAttachmentInfo.calloc(stack).sType$Default()
             .imageView(depth[0].view).imageLayout(VK10.VK_IMAGE_LAYOUT_GENERAL)
-            .loadOp(clear ? VK10.VK_ATTACHMENT_LOAD_OP_CLEAR : VK10.VK_ATTACHMENT_LOAD_OP_LOAD)
-            .storeOp(VK10.VK_ATTACHMENT_STORE_OP_STORE)
-            .clearValue(cv -> cv.depthStencil().depth(1f));
+            .loadOp(VK10.VK_ATTACHMENT_LOAD_OP_LOAD)
+            .storeOp(VK10.VK_ATTACHMENT_STORE_OP_STORE);
         VkRenderingInfo ri = VkRenderingInfo.calloc(stack).sType$Default()
             .renderArea(ra -> ra.extent().set(targets.width(), targets.height())).layerCount(1)
             .pColorAttachments(colors).pDepthAttachment(depthAtt);
@@ -961,7 +1078,7 @@ public final class IrisForwardExecutor implements AutoCloseable {
         VkRenderingAttachmentInfo.Buffer colors = VkRenderingAttachmentInfo.calloc(dbs.size(), stack);
         for (int i = 0; i < dbs.size(); i++) {
             int db = dbs.get(i);
-            long view = isFinal ? in.engineColorView() : colortex[db][targets.writeIndex(db)].view;
+            long view = isFinal ? in.engineColorView() : colortex[db][targets.writeIndex(db)].baseView;
             colors.get(i).sType$Default().imageView(view).imageLayout(VK10.VK_IMAGE_LAYOUT_GENERAL)
                 .loadOp(VK10.VK_ATTACHMENT_LOAD_OP_DONT_CARE).storeOp(VK10.VK_ATTACHMENT_STORE_OP_STORE);
         }
@@ -1046,6 +1163,14 @@ public final class IrisForwardExecutor implements AutoCloseable {
         return graph;
     }
 
+    int engineColorFormat() {
+        return engineColorFormat;
+    }
+
+    Map<String, float[]> worldValues(IrisWorldUniforms.Sample sample, Matrix4f modelView, float frameTime) {
+        return IrisWorldUniforms.rasterValues(sample, modelView, targets.worldConstants(), worldSmoothing, frameTime);
+    }
+
     @Override
     public synchronized void close() {
         cleanup();
@@ -1065,6 +1190,10 @@ public final class IrisForwardExecutor implements AutoCloseable {
             if (linearSampler != 0L) {
                 VK10.vkDestroySampler(device, linearSampler, null);
                 linearSampler = 0L;
+            }
+            if (mipSampler != 0L) {
+                VK10.vkDestroySampler(device, mipSampler, null);
+                mipSampler = 0L;
             }
             if (nearestSampler != 0L) {
                 VK10.vkDestroySampler(device, nearestSampler, null);

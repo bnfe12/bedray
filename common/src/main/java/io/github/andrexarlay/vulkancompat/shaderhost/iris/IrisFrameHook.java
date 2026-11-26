@@ -2,6 +2,7 @@ package io.github.andrexarlay.vulkancompat.shaderhost.iris;
 
 import com.mojang.blaze3d.pipeline.RenderTarget;
 import com.mojang.renderpearl.backend.vulkan.VulkanCommandEncoder;
+import com.mojang.renderpearl.backend.vulkan.VulkanConst;
 import com.mojang.renderpearl.backend.vulkan.VulkanDevice;
 import io.github.andrexarlay.vulkancompat.rt.world.RtFailure;
 import io.github.andrexarlay.vulkancompat.rtx.WorldTargetManager;
@@ -58,6 +59,10 @@ public final class IrisFrameHook {
             return false;
         }
         IrisShaderHost host = ShaderHosts.iris();
+        if (host != null && host.activeGraph() != null) {
+            // The typed fullscreen host has already handled this frame at the producer boundary.
+            return false;
+        }
         ShaderHostSelector selector = ShaderHosts.selector();
         boolean disabled = selector != null && selector.isDisabledForSession(ShaderHostKind.IRIS);
         ShaderHostState state = disabled ? ShaderHostState.DISABLED_FOR_SESSION
@@ -96,7 +101,8 @@ public final class IrisFrameHook {
                         VkBarriers.fullMemoryBarrier(cmd);
                         IrisRenderBridge.RenderOutcome outcome = IrisRenderBridge.renderWithOutcome(cmd, host, colorImage,
                             colorView, depthView, width, height, camera, levelState, IrisRenderBridge.frameTimeCounter(),
-                            IrisRenderBridge.frameCounter(), cam.near(), cam.far(), IrisRenderBridge.frameTime());
+                            IrisRenderBridge.frameCounter(), cam.near(), cam.far(), IrisRenderBridge.frameTime(),
+                            VulkanConst.toVk(target.getColorTexture().getFormat()));
                         reason = switch (outcome) {
                             case RECORDED -> {
                                 VkBarriers.fullMemoryBarrier(cmd);

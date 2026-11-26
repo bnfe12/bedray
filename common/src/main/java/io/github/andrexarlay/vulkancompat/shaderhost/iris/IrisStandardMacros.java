@@ -71,6 +71,15 @@ public final class IrisStandardMacros {
         current = create(gameDir, readGameVersion(), System.getProperty("os.name", ""));
     }
 
+    /** Engine definitions shared by raster shader sources and their properties. */
+    public static Map<String, String> rasterMacros() {
+        Map<String, String> macros = new LinkedHashMap<>(current().macros());
+        // The forward executor does not yet bind normal and specular texture atlases.
+        macros.remove("MC_NORMAL_MAP");
+        macros.remove("MC_SPECULAR_MAP");
+        return macros;
+    }
+
     static Environment create(Path gameDir, String gameVersion, String osName) {
         Map<String, String> m = new LinkedHashMap<>();
         Map<String, String> unavailable = new LinkedHashMap<>();
