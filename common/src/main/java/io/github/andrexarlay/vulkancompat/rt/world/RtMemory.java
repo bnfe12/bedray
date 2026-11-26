@@ -44,7 +44,7 @@ public final class RtMemory {
         }
     }
 
-    /** A 2D colour image with its memory and one view. */
+    /** A 2D colour image with its memory and an optional view. */
     public static final class Img {
         public final long image;
         public final long view;
@@ -185,6 +185,16 @@ public final class RtMemory {
 
     /** Device-local single-mip 2D image with a colour view; the caller transitions it (it is created UNDEFINED). */
     public Img createImage(String what, int width, int height, int format, int usage) {
+        return createImage(what, width, height, format, usage, true);
+    }
+
+    /** A blit/readback image used through its image handle only. */
+    public Img createTransferImage(String what, int width, int height, int format) {
+        return createImage(what, width, height, format, VK10.VK_IMAGE_USAGE_TRANSFER_SRC_BIT | VK10.VK_IMAGE_USAGE_TRANSFER_DST_BIT,
+            false);
+    }
+
+    private Img createImage(String what, int width, int height, int format, int usage, boolean withView) {
         try (MemoryStack stack = MemoryStack.stackPush()) {
             VkImageCreateInfo info = VkImageCreateInfo.calloc(stack).sType$Default()
                 .imageType(VK10.VK_IMAGE_TYPE_2D).format(format)
@@ -218,24 +228,28 @@ public final class RtMemory {
                 VK10.vkFreeMemory(device, memory, null);
                 throw new RtFailure("bind_image_memory:" + what, "VkResult=" + err);
             }
-            VkImageViewCreateInfo viewInfo = VkImageViewCreateInfo.calloc(stack).sType$Default()
-                .image(image).viewType(VK10.VK_IMAGE_VIEW_TYPE_2D).format(format);
-            viewInfo.subresourceRange().aspectMask(VK10.VK_IMAGE_ASPECT_COLOR_BIT)
-                .baseMipLevel(0).levelCount(1).baseArrayLayer(0).layerCount(1);
-            LongBuffer pView = stack.mallocLong(1);
-            err = VK10.vkCreateImageView(device, viewInfo, null, pView);
-            if (err != VK10.VK_SUCCESS) {
-                VK10.vkDestroyImage(device, image, null);
-                VK10.vkFreeMemory(device, memory, null);
-                throw new RtFailure("create_image_view:" + what, "VkResult=" + err);
+            long view = VK10.VK_NULL_HANDLE;
+            if (withView) {
+                VkImageViewCreateInfo viewInfo = VkImageViewCreateInfo.calloc(stack).sType$Default()
+                    .image(image).viewType(VK10.VK_IMAGE_VIEW_TYPE_2D).format(format);
+                viewInfo.subresourceRange().aspectMask(VK10.VK_IMAGE_ASPECT_COLOR_BIT)
+                    .baseMipLevel(0).levelCount(1).baseArrayLayer(0).layerCount(1);
+                LongBuffer pView = stack.mallocLong(1);
+                err = VK10.vkCreateImageView(device, viewInfo, null, pView);
+                if (err != VK10.VK_SUCCESS) {
+                    VK10.vkDestroyImage(device, image, null);
+                    VK10.vkFreeMemory(device, memory, null);
+                    throw new RtFailure("create_image_view:" + what, "VkResult=" + err);
+                }
+                view = pView.get(0);
             }
             reservedBytes += reqs.size();
-            return new Img(image, pView.get(0), memory, width, height, reqs.size());
+            return new Img(image, view, memory, width, height, reqs.size());
         }
     }
 
     public void destroy(Img img) {
-        VK10.vkDestroyImageView(device, img.view, null);
+        if (img.view != VK10.VK_NULL_HANDLE) VK10.vkDestroyImageView(device, img.view, null);
         VK10.vkDestroyImage(device, img.image, null);
         VK10.vkFreeMemory(device, img.memory, null);
         reservedBytes -= img.bytes;

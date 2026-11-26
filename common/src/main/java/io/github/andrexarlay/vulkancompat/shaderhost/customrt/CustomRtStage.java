@@ -618,6 +618,11 @@ public final class CustomRtStage {
             fail("preparation failed: " + flat(String.valueOf(e.getMessage())));
             return;
         }
+        try {
+            executor.prepareCapture(StudioLink.tick(liveDir));
+        } catch (RuntimeException | LinkageError e) {
+            LOGGER.warn("[VKB-CUSTOMRT] Studio capture unavailable: {}", e.toString());
+        }
         var encoder = device.createCommandEncoder();
         var command = encoder.allocateAndBeginTransientCommandBuffer();
         boolean recorded = false;
@@ -628,7 +633,6 @@ public final class CustomRtStage {
             executor.depthBias = frame.camera().depthBias();
             if (executor.usesInfo()) fillWorldInfo(camera, executor.worldInfo);
             executor.heightField = executor.usesHeight() ? updateHeight(frame.camera()) : null;
-            executor.captureRequested = StudioLink.tick(liveDir);
             executor.record(command, frame, updateWorld(frame.camera()));
             recorded = true;
         } catch (RuntimeException | LinkageError e) {
@@ -640,6 +644,7 @@ public final class CustomRtStage {
             int result = VK10.vkEndCommandBuffer(command);
             if (result == VK10.VK_SUCCESS) {
                 encoder.execute(command);
+                if (recorded) executor.markCaptureQueued(encoder);
             } else {
                 broken = true;
                 recorded = false;
