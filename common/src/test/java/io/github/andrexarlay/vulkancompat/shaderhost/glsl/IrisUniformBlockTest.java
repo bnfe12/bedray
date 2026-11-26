@@ -40,6 +40,22 @@ class IrisUniformBlockTest {
     }
 
     @Test
+    void integerVectorsUseAlignedSlotsAndIntegerComponents() {
+        Map<String, String> types = new LinkedHashMap<>();
+        types.put("header", "int");
+        types.put("eyeBrightness", "ivec2");
+        types.put("frameTime", "float");
+        var layout = IrisUniformBlock.layout(types);
+        assertEquals(8, layout.offset("eyeBrightness"));
+        assertEquals(16, layout.offset("frameTime"));
+        ByteBuffer buf = ByteBuffer.allocate(layout.bytes()).order(ByteOrder.LITTLE_ENDIAN);
+        IrisUniformBlock.write(buf, layout, Map.of("eyeBrightness", new float[] {16, 240}, "frameTime", new float[] {0.5f}));
+        assertEquals(16, buf.getInt(8));
+        assertEquals(240, buf.getInt(12));
+        assertEquals(0.5f, buf.getFloat(16));
+    }
+
+    @Test
     void writePutsValuesAtOffsets() {
         Map<String, String> types = new LinkedHashMap<>();
         types.put("a", "float");

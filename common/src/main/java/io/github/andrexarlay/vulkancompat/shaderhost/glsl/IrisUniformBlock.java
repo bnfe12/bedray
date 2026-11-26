@@ -41,17 +41,16 @@ public final class IrisUniformBlock {
 
     private static int alignOf(String type) {
         return switch (type) {
-            case "vec2" -> 8;
-            case "vec3", "vec4", "mat4", "mat3" -> 16;
+            case "vec2", "ivec2", "uvec2" -> 8;
+            case "vec3", "vec4", "ivec3", "ivec4", "uvec3", "uvec4", "mat4", "mat3" -> 16;
             default -> 4;
         };
     }
 
     private static int sizeOf(String type) {
         return switch (type) {
-            case "vec2" -> 8;
-            case "vec3" -> 16;
-            case "vec4" -> 16;
+            case "vec2", "ivec2", "uvec2" -> 8;
+            case "vec3", "vec4", "ivec3", "ivec4", "uvec3", "uvec4" -> 16;
             case "mat3" -> 48;
             case "mat4" -> 64;
             default -> 4;
@@ -71,11 +70,21 @@ public final class IrisUniformBlock {
 
     /** Writes one member at a fixed offset, encoding int/bool as 32-bit integers (std140). */
     public static void writeMember(ByteBuffer dst, int offset, String type, float[] v) {
-        for (int i = 0; i < v.length; i++) {
+        int components = switch (type) {
+            case "vec2", "ivec2", "uvec2" -> 2;
+            case "vec3", "ivec3", "uvec3" -> 3;
+            case "vec4", "ivec4", "uvec4" -> 4;
+            case "mat3" -> 9;
+            case "mat4" -> 16;
+            default -> 1;
+        };
+        for (int i = 0; i < Math.min(components, v.length); i++) {
+            int address = offset + (type.equals("mat3") ? i + i / 3 : i) * 4;
             switch (type) {
-                case "int", "uint" -> dst.putInt(offset + i * 4, (int) v[i]);
-                case "bool" -> dst.putInt(offset + i * 4, v[i] != 0f ? 1 : 0);
-                default -> dst.putFloat(offset + i * 4, v[i]);
+                case "int", "ivec2", "ivec3", "ivec4" -> dst.putInt(address, (int) v[i]);
+                case "uint", "uvec2", "uvec3", "uvec4" -> dst.putInt(address, (int) (long) v[i]);
+                case "bool" -> dst.putInt(address, v[i] != 0f ? 1 : 0);
+                default -> dst.putFloat(address, v[i]);
             }
         }
     }

@@ -300,7 +300,9 @@ public final class IrisForwardExecutor implements AutoCloseable {
                 }
             }
             for (IrisPassGraph.FullPass pass : result.passes()) {
-                pipelines.put(pass.name(), createPipeline(stack, pass));
+                try (MemoryStack pipelineStack = MemoryStack.stackPush()) {
+                    pipelines.put(pass.name(), createPipeline(pipelineStack, pass));
+                }
             }
         } catch (Throwable t) {
             cleanup();
@@ -349,10 +351,11 @@ public final class IrisForwardExecutor implements AutoCloseable {
         VkShaderModuleCreateInfo vm = VkShaderModuleCreateInfo.calloc(stack).sType$Default().pCode(vSpv);
         RtFailure.check(VK10.vkCreateShaderModule(device, vm, null, p), "iris_fwd_vmod:" + pass.name());
         long vMod = p.get(0);
-        VkShaderModuleCreateInfo fm = VkShaderModuleCreateInfo.calloc(stack).sType$Default().pCode(fSpv);
-        RtFailure.check(VK10.vkCreateShaderModule(device, fm, null, p), "iris_fwd_fmod:" + pass.name());
-        long fMod = p.get(0);
+        long fMod = VK10.VK_NULL_HANDLE;
         try {
+            VkShaderModuleCreateInfo fm = VkShaderModuleCreateInfo.calloc(stack).sType$Default().pCode(fSpv);
+            RtFailure.check(VK10.vkCreateShaderModule(device, fm, null, p), "iris_fwd_fmod:" + pass.name());
+            fMod = p.get(0);
             VkPipelineShaderStageCreateInfo.Buffer stages = VkPipelineShaderStageCreateInfo.calloc(2, stack);
             stages.get(0).sType$Default().stage(VK10.VK_SHADER_STAGE_VERTEX_BIT).module(vMod).pName(stack.UTF8("main"));
             stages.get(1).sType$Default().stage(VK10.VK_SHADER_STAGE_FRAGMENT_BIT).module(fMod).pName(stack.UTF8("main"));
@@ -438,7 +441,7 @@ public final class IrisForwardExecutor implements AutoCloseable {
             return p.get(0);
         } finally {
             VK10.vkDestroyShaderModule(device, vMod, null);
-            VK10.vkDestroyShaderModule(device, fMod, null);
+            if (fMod != VK10.VK_NULL_HANDLE) VK10.vkDestroyShaderModule(device, fMod, null);
         }
     }
 
