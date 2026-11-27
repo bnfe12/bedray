@@ -21,10 +21,10 @@ void main(uint3 tid : SV_DispatchThreadID) {
     if (tid.x >= size.x || tid.y >= size.y) return;
     int2 pixel = int2(tid.xy);
     float depth = rasterDepth.Load(int3(pixel, 0)).r;
-    float converted = 1.0;
     int encoding = int(pc.inverseView0.w);
+    float converted = encoding == 4 ? 0.0 : 1.0;
     if (!isnan(depth) && !isinf(depth)) {
-        if (encoding == 0) {
+        if (encoding == 0 || encoding == 4) {
             converted = clamp(depth * pc.parameters.z + pc.parameters.w, 0.0, 1.0);
         } else if (encoding == 1) {
             converted = clamp(depth, 0.0, 1.0);

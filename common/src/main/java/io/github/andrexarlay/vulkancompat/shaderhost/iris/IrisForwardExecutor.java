@@ -5,6 +5,8 @@ import static io.github.andrexarlay.vulkancompat.shaderhost.glsl.IrisGbGlslTrans
 import io.github.andrexarlay.vulkancompat.rt.world.RtFailure;
 import io.github.andrexarlay.vulkancompat.rt.world.RtMemory;
 import io.github.andrexarlay.vulkancompat.rtx.upscaler.VkBarriers;
+import io.github.andrexarlay.vulkancompat.rtx.upscaler.FrameContext;
+import io.github.andrexarlay.vulkancompat.rtx.frame.WorldFrame;
 import io.github.andrexarlay.vulkancompat.shaderhost.glsl.IrisExpressionUniforms;
 import io.github.andrexarlay.vulkancompat.shaderhost.glsl.IrisUniformBlock;
 import io.github.andrexarlay.vulkancompat.shaderhost.glsl.IrisUniforms;
@@ -169,6 +171,7 @@ public final class IrisForwardExecutor implements AutoCloseable {
 
     private IrisImage[][] colortex;
     private RtMemory.Img[] depth;
+    private IrisDepthConverter reverseDepth;
     private RtMemory.Img[] shadowDepth;
     private RtMemory.Img[] shadowColor;
     private RtMemory.Img white;
@@ -596,6 +599,10 @@ public final class IrisForwardExecutor implements AutoCloseable {
     }
 
     private void destroyImages() {
+        if (reverseDepth != null) {
+            reverseDepth.close();
+            reverseDepth = null;
+        }
         if (colortex != null) {
             for (IrisImage[] pair : colortex) {
                 for (IrisImage img : pair) {
@@ -759,6 +766,15 @@ public final class IrisForwardExecutor implements AutoCloseable {
         VK10.vkCmdCopyImage(cmd, depth[0].image, VK10.VK_IMAGE_LAYOUT_GENERAL,
             destination.image, VK10.VK_IMAGE_LAYOUT_GENERAL, region);
         VkBarriers.fullMemoryBarrier(cmd);
+    }
+
+    FrameContext.ImageRef recordReverseDepth(VkCommandBuffer cmd, WorldFrame.Camera camera) {
+        if (inspection != null) return null;
+        if (reverseDepth == null) {
+            reverseDepth = new IrisDepthConverter(device, targets.width(), targets.height(), depth[0].view);
+        }
+        reverseDepth.recordReverseDepth(cmd, camera);
+        return reverseDepth.reverseDepthImage();
     }
 
     private void inspectTarget(VkCommandBuffer cmd, MemoryStack stack, FrameInputs in, int target) {

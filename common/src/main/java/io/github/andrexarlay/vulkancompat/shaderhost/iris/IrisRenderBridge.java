@@ -16,6 +16,8 @@ import io.github.andrexarlay.vulkancompat.shaderhost.ShaderHosts;
 import io.github.andrexarlay.vulkancompat.shaderhost.glsl.IrisUniforms;
 import io.github.andrexarlay.vulkancompat.rtx.frame.WorldFrame;
 import io.github.andrexarlay.vulkancompat.rtx.frame.WorldFrames;
+import io.github.andrexarlay.vulkancompat.rtx.upscaler.CameraJitterManager;
+import io.github.andrexarlay.vulkancompat.rtx.upscaler.FrameContext;
 import io.github.andrexarlay.vulkancompat.rtx.frame.WorldFrameCapture;
 import org.lwjgl.system.MemoryStack;
 import org.lwjgl.system.MemoryUtil;
@@ -67,6 +69,8 @@ public final class IrisRenderBridge {
     private static IrisPassGraph.FullResult forwardGraph;
     private record ForwardCamera(WorldFrame.Stamp stamp, WorldFrame.Camera camera, int width, int height) {}
     private static ForwardCamera forwardCamera;
+    private record ForwardDepth(WorldFrame.Stamp stamp, long colorImage, FrameContext.ImageRef image) {}
+    private static ForwardDepth forwardDepth;
     private static final IrisFrameGeometry frameGeometry = new IrisFrameGeometry();
     private static boolean lightmapFallbackLogged;
 
@@ -94,6 +98,7 @@ public final class IrisRenderBridge {
     private static void teardownForward() {
         frameGeometry.clear();
         forwardCamera = null;
+        forwardDepth = null;
         if (forwardExecutor != null) {
             try {
                 if (forwardOwner != null) forwardOwner.createCommandEncoder().submit();
@@ -400,15 +405,39 @@ public final class IrisRenderBridge {
             WorldFrame.Camera previousCamera = history != null && history.width() == width && history.height() == height
                 && WorldFrames.continuousCamera(history.stamp(), history.camera(), stamp, rasterCamera)
                 ? history.camera() : rasterCamera;
+            boolean temporal = WorldTargetManager.needsShaderPackDepth();
             IrisForwardExecutor.FrameInputs in = buildForwardInputs(exec, sample, meshes, engineColorImage, engineColorView,
-                depthView, width, height, rasterCamera, previousCamera, frameTimeCounter, frameCounter, frameTime);
+                depthView, width, height, rasterCamera, previousCamera, temporal, frameTimeCounter, frameCounter, frameTime);
             if (!exec.record(cmd, in)) return RenderOutcome.FAILED;
+            if (temporal && stamp != null) {
+                FrameContext.ImageRef depth = exec.recordReverseDepth(cmd, rasterCamera);
+                forwardDepth = new ForwardDepth(stamp, engineColorImage, depth);
+            }
             forwardCamera = new ForwardCamera(stamp, rasterCamera, width, height);
             return RenderOutcome.RECORDED;
         } catch (Throwable t) {
             LOGGER.error("[IrisRenderBridge] Exception during IrisForwardExecutor.record\n{}", LogPaths.stack(t));
             return RenderOutcome.FAILED;
         }
+    }
+
+    /** Opt-in while the raster host and temporal provider are validated together. */
+    public static boolean canSupplyDlssDepth() {
+        if (!Boolean.getBoolean("bedray.iris.dlss")) return false;
+        IrisShaderHost host = ShaderHosts.iris();
+        IrisPackSettings settings = host == null ? null : host.activeSettings();
+        // The provider supplies jitter and accumulation. The pack must expose its own TAA switch and have it off.
+        return settings != null && "false".equalsIgnoreCase(settings.options().get("TAA"));
+    }
+
+    public static FrameContext.ImageRef reverseDepthForColor(long colorImage) {
+        ForwardDepth guide = forwardDepth;
+        return recordedTemporalColor(colorImage) ? guide.image() : null;
+    }
+
+    public static boolean recordedTemporalColor(long colorImage) {
+        ForwardDepth guide = forwardDepth;
+        return guide != null && guide.colorImage() == colorImage && WorldFrames.isCurrent(guide.stamp());
     }
 
     private static synchronized IrisForwardExecutor getOrCreateForwardExecutor(
@@ -450,11 +479,14 @@ public final class IrisRenderBridge {
     private static IrisForwardExecutor.FrameInputs buildForwardInputs(
         IrisForwardExecutor executor, IrisWorldUniforms.Sample sample, Map<String, IrisGeometrySource.Mesh> meshes,
         long engineColorImage, long engineColorView, long depthView, int width, int height,
-        WorldFrame.Camera irisCamera, WorldFrame.Camera previousCamera, float frameTimeCounter, int frameCounter, float frameTime
+        WorldFrame.Camera irisCamera, WorldFrame.Camera previousCamera, boolean temporal,
+        float frameTimeCounter, int frameCounter, float frameTime
     ) {
         var view = irisCamera.modelView();
         float[] modelView = view.get(new float[16]);
-        float[] projection = irisCamera.projection().get(new float[16]);
+        var glProjection = irisCamera.projection();
+        if (temporal) glProjection = CameraJitterManager.applyJitter(glProjection);
+        float[] projection = glProjection.get(new float[16]);
         Map<String, float[]> uniforms = executor.worldValues(sample, view, frameTime);
         float[] light = uniforms.get("shadowLightPosition");
         Vector3f lightWorld = irisCamera.inverseModelView().transformPosition(new Vector3f(light[0], light[1], light[2]));

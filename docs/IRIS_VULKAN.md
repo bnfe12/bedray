@@ -20,8 +20,11 @@ the pack entry point returns. Shared terrain geometry uses `GREATER 0.5` when th
 
 The raster host takes `depthtex1` before translucent geometry and `depthtex2` before the solid hand stage.
 `item.properties` IDs are applied to the index ranges of captured item stack draws. For spatial scaling the
-isolated world target carries the pack's final color into the Bedray upscaler. Temporal scaling still needs a
-matching pack-produced depth and motion handoff.
+isolated world target carries the pack's final color into the Bedray upscaler.
+
+Developer builds can try `-Dbedray.iris.dlss=true` with DLSS selected in Bedray and `TAA=false` saved in a
+pack's options. This path uses jitter and temporal accumulation from DLSS, reverse-Z depth from the same
+pack frame, and camera reprojection. Dynamic object motion and Frame Generation still need pack guides.
 
 The sections below describe the original fullscreen-only path and its development history.
 

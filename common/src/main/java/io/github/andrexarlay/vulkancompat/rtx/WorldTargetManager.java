@@ -157,6 +157,7 @@ public final class WorldTargetManager {
     private static WorldResolutionPlan lastLoggedResolutionPlan;
     /** Change-triggered log state: the upscaler last ran on a DLSS-RR-resolved image (the blurry two-stage chain). */
     private static boolean lastTwoStageRr;
+    private static boolean lastShaderPackDepth;
 
     /**
      * Checks whether 3D resolution scaling or hardware ray tracing isolation is active.
@@ -168,8 +169,11 @@ public final class WorldTargetManager {
         // Spatial upscalers consume the shader pack's final color from the isolated world target.
         // Temporal providers also require depth and motion from that same producer.
         if (RtGeometryGate.irisActive()) {
-            return !TemporalUpscaler.isActive() && !FrameGenRuntime.needsFrameInputs()
-                && (SpatialUpscaler.isSelected() || isResolutionScaleReduced());
+            if (FrameGenRuntime.needsFrameInputs()) return false;
+            if (TemporalUpscaler.isActive()) {
+                return TemporalUpscaler.active() == UpscalerBackend.DLSS && IrisRenderBridge.canSupplyDlssDepth();
+            }
+            return SpatialUpscaler.isSelected() || isResolutionScaleReduced();
         }
         // The RT path renders into the isolated world target; the gate (RtActivation) is off while RT is blocked or failed,
         // so a blocked RT no longer forces the extra world target + blit at 100%.
@@ -611,6 +615,11 @@ public final class WorldTargetManager {
         depthCopiedThisFrame = true;
     }
 
+    public static boolean needsShaderPackDepth() {
+        return inWorldPhase && temporalForFrame && RtGeometryGate.irisActive()
+            && TemporalUpscaler.active() == UpscalerBackend.DLSS;
+    }
+
     /**
      * True only while a texture of {@code format} is being created that needs STORAGE usage (world colour for the RT
      * compute pass, XeSS output, motion vectors). Read by MixinVulkanConst (render thread only).
@@ -717,6 +726,15 @@ public final class WorldTargetManager {
         }
         depthCopiedThisFrame = false;
         ensureXessOutput(fullMain.width, fullMain.height);
+        long colorImg = extractVkImage(worldTarget);
+        FrameContext.ImageRef packDepth = kind == UpscalerBackend.DLSS ? IrisRenderBridge.reverseDepthForColor(colorImg) : null;
+        if (packDepth == null && IrisRenderBridge.recordedTemporalColor(colorImg)) return false;
+        boolean shaderPackDepth = packDepth != null;
+        if (shaderPackDepth != lastShaderPackDepth) {
+            WorldCameraHistory.markReset();
+            lastShaderPackDepth = shaderPackDepth;
+            LOGGER.info("[VKB-RESOLVE] temporal_depth_source={} backend={}", shaderPackDepth ? "shaderpack" : "raster", kind);
+        }
         if (!computeMatrices()) {
             return false; // degenerate camera: skip this temporal frame instead of failing the upscaler for the session
         }
@@ -726,12 +744,11 @@ public final class WorldTargetManager {
             throw new IllegalStateException("XeSS: no Vulkan device");
         }
         IUpscalerBackend backend = UpscalerLibraryLoader.getBackend(kind);
-        long rasterDepthView = extractVkImageView(depthCopy.getDepthTextureView());
-        long rasterDepthImg = extractDepthVkImage(depthCopy);
+        long rasterDepthView = shaderPackDepth ? packDepth.view() : extractVkImageView(depthCopy.getDepthTextureView());
+        long rasterDepthImg = shaderPackDepth ? packDepth.image() : extractDepthVkImage(depthCopy);
         long mvView = extractVkImageView(motionVectorsTarget.getColorTextureView());
         long colorView = extractVkImageView(worldTarget.getColorTextureView());
         long outView = extractVkImageView(xessOutput.getColorTextureView());
-        long colorImg = extractVkImage(worldTarget);
         long mvImg = extractVkImage(motionVectorsTarget);
         long outImg = extractVkImage(xessOutput);
         // The DLSS-RR image is resolved on the render grid and moved by entity and RT-geometry motion. Reusing RR's own
@@ -761,7 +778,8 @@ public final class WorldTargetManager {
         final int fmtColor = com.mojang.renderpearl.backend.vulkan.VulkanConst.toVk(GpuFormat.RGBA8_UNORM);
         final int fmtDepth = com.mojang.renderpearl.backend.vulkan.VulkanConst.toVk(GpuFormat.D32_FLOAT);
         final int fmtMv = com.mojang.renderpearl.backend.vulkan.VulkanConst.toVk(GpuFormat.RG16_FLOAT);
-        var rasterDepth = new FrameContext.ImageRef(rasterDepthImg, rasterDepthView, fmtDepth, VK10.VK_IMAGE_ASPECT_DEPTH_BIT, inW, inH);
+        var rasterDepth = shaderPackDepth ? packDepth
+            : new FrameContext.ImageRef(rasterDepthImg, rasterDepthView, fmtDepth, VK10.VK_IMAGE_ASPECT_DEPTH_BIT, inW, inH);
         var srMotion = new FrameContext.ImageRef(srMvImg, srMvView, fmtMv, VK10.VK_IMAGE_ASPECT_COLOR_BIT, inW, inH);
         var srOutput = new FrameContext.ImageRef(outImg, outView, fmtColor, VK10.VK_IMAGE_ASPECT_COLOR_BIT, outW, outH);
 
@@ -803,7 +821,7 @@ public final class WorldTargetManager {
         }
         var neural = kind == UpscalerBackend.DLSS && !colorResolved ? DlssRuntime.neuralRendering() : null;
         boolean neuralPresented = false;
-        if (neural != null && neuralRasterCompatible()) {
+        if (neural != null && !shaderPackDepth && neuralRasterCompatible()) {
             var target = fullMain.getColorTexture();
             boolean readable = hasUsage(xessOutput.getColorTexture(), GpuTexture.USAGE_TEXTURE_BINDING)
                 && hasUsage(depthCopy.getDepthTexture(), GpuTexture.USAGE_TEXTURE_BINDING)
@@ -1182,6 +1200,7 @@ public final class WorldTargetManager {
         worldTargetHasStorage = false;
         lastRtEnabled = null;
         lastWorldPhaseStamp = null;
+        lastShaderPackDepth = false;
         textureRenderScale = 1.0;
         lastLoggedSkyTargetId = -1;
         CameraJitterManager.reset();

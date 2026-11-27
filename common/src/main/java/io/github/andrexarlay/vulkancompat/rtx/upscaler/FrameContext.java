@@ -10,7 +10,7 @@ import org.lwjgl.vulkan.VkCommandBuffer;
  *
  * @param commandBuffer  Transient command buffer being recorded (spliced into the frame with {@code encoder.execute})
  * @param color          Rendered (jittered) world colour at render resolution, RGBA8_UNORM, not HDR
- * @param depth          World depth copy at render resolution, D32_SFLOAT, reverse-Z, DEPTH aspect view
+ * @param depth          World depth at render resolution in reverse-Z. Raster uses a D32 depth view, the shader pack host uses R32 color.
  * @param motionVectors  Motion vectors at render resolution, R16G16_SFLOAT, pixels, previous minus current, jitter free
  * @param output         Output image at target resolution, RGBA8_UNORM, STORAGE usage
  * @param jitterPixelsX  Sub-pixel jitter in render-resolution pixels, [-0.5, 0.5], exactly the value added to the

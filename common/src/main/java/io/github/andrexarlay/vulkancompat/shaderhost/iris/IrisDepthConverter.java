@@ -5,6 +5,7 @@ import io.github.andrexarlay.vulkancompat.rt.slang.SlangPass;
 import io.github.andrexarlay.vulkancompat.rt.slang.SlangPassDriverGate;
 import io.github.andrexarlay.vulkancompat.rt.slang.SlangPassManifest;
 import io.github.andrexarlay.vulkancompat.rt.world.RtMemory;
+import io.github.andrexarlay.vulkancompat.rtx.upscaler.FrameContext;
 import io.github.andrexarlay.vulkancompat.rtx.upscaler.VkBarriers;
 import org.joml.Matrix4f;
 import io.github.andrexarlay.vulkancompat.rtx.frame.WorldFrame;
@@ -106,7 +107,25 @@ final class IrisDepthConverter implements AutoCloseable {
         }
     }
     long view() {return output.view;}
+    FrameContext.ImageRef reverseDepthImage() {
+        return new FrameContext.ImageRef(output.image, output.view,
+            VK_FORMAT_R32_SFLOAT, VK_IMAGE_ASPECT_COLOR_BIT, output.width, output.height);
+    }
+
     void record(VkCommandBuffer command,WorldFrame.Camera camera,WorldFrame.DepthEncoding encoding) {
+        int mode = switch (encoding) {
+            case REVERSE_DEVICE_Z -> 0; case OPENGL_WINDOW_Z -> 1; case LINEAR_VIEW_Z -> 2; case RAY_DISTANCE -> 3;
+        };
+        record(command, camera, mode, camera.depthScale(), camera.depthBias());
+    }
+
+    /** Inverse of the exact camera mapping that produced the pack's window depth. */
+    void recordReverseDepth(VkCommandBuffer command, WorldFrame.Camera camera) {
+        float scale = 1f / camera.depthScale();
+        record(command, camera, 4, scale, -camera.depthBias() * scale);
+    }
+
+    private void record(VkCommandBuffer command, WorldFrame.Camera camera, int mode, float scale, float bias) {
         try(MemoryStack stack=MemoryStack.stackPush()) {
             if(!initialized)VkBarriers.transition(command,output.image,VK_IMAGE_ASPECT_COLOR_BIT,VK_IMAGE_LAYOUT_UNDEFINED,VK_IMAGE_LAYOUT_GENERAL);
             VkBarriers.fullMemoryBarrier(command);
@@ -116,10 +135,8 @@ final class IrisDepthConverter implements AutoCloseable {
             push.putFloat(64,inverseView.m00()).putFloat(68,inverseView.m01()).putFloat(72,inverseView.m02());
             push.putFloat(80,inverseView.m10()).putFloat(84,inverseView.m11()).putFloat(88,inverseView.m12());
             push.putFloat(96,inverseView.m20()).putFloat(100,inverseView.m21()).putFloat(104,inverseView.m22());
-            push.putFloat(76,switch (encoding) {
-                case REVERSE_DEVICE_Z -> 0; case OPENGL_WINDOW_Z -> 1; case LINEAR_VIEW_Z -> 2; case RAY_DISTANCE -> 3;
-            });
-            push.putFloat(112,camera.near()).putFloat(116,camera.far()).putFloat(120,camera.depthScale()).putFloat(124,camera.depthBias());
+            push.putFloat(76,mode);
+            push.putFloat(112,camera.near()).putFloat(116,camera.far()).putFloat(120,scale).putFloat(124,bias);
             vkCmdBindPipeline(command,VK_PIPELINE_BIND_POINT_COMPUTE,pipeline);
             vkCmdBindDescriptorSets(command,VK_PIPELINE_BIND_POINT_COMPUTE,pipelineLayout,0,stack.longs(set),null);
             vkCmdPushConstants(command,pipelineLayout,VK_SHADER_STAGE_COMPUTE_BIT,0,push);
