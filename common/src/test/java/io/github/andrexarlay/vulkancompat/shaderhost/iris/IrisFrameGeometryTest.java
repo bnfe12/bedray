@@ -65,7 +65,9 @@ class IrisFrameGeometryTest {
         v[0] = 1f; v[1] = 2f; v[2] = 3f;
         v[14] = 7f; v[15] = 8f; v[16] = 9f; // at_midBlock
         IrisGeometrySource.Mesh m = new IrisGeometrySource.Mesh(v, new int[] {0, 1, 2}, IrisGeometrySource.STRIDE_FLOATS);
-        IrisGeometrySource.Mesh o = IrisFrameGeometry.offset(m, 10f, 20f, 30f);
+        IrisGeometrySource.Mesh translated = m.translated(10f, 20f, 30f);
+        assertSame(m.vertices(), translated.vertices());
+        IrisGeometrySource.Mesh o = IrisFrameGeometry.merge(List.of(translated));
         assertEquals(11f, o.vertices()[0], 1e-6f);
         assertEquals(22f, o.vertices()[1], 1e-6f);
         assertEquals(33f, o.vertices()[2], 1e-6f);

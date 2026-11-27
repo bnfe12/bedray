@@ -1,5 +1,7 @@
 package io.github.andrexarlay.vulkancompat.shaderhost.iris;
 
+import static io.github.andrexarlay.vulkancompat.shaderhost.glsl.IrisGbGlslTranslator.MESH_TRANSLATION_BYTES;
+
 import io.github.andrexarlay.vulkancompat.rt.world.RtFailure;
 import io.github.andrexarlay.vulkancompat.rt.world.RtMemory;
 import io.github.andrexarlay.vulkancompat.rtx.upscaler.VkBarriers;
@@ -39,6 +41,7 @@ import org.lwjgl.vulkan.VkPipelineDepthStencilStateCreateInfo;
 import org.lwjgl.vulkan.VkPipelineDynamicStateCreateInfo;
 import org.lwjgl.vulkan.VkPipelineInputAssemblyStateCreateInfo;
 import org.lwjgl.vulkan.VkPipelineLayoutCreateInfo;
+import org.lwjgl.vulkan.VkPushConstantRange;
 import org.lwjgl.vulkan.VkPipelineMultisampleStateCreateInfo;
 import org.lwjgl.vulkan.VkPipelineRasterizationStateCreateInfo;
 import org.lwjgl.vulkan.VkPipelineRenderingCreateInfo;
@@ -138,7 +141,7 @@ public final class IrisForwardExecutor implements AutoCloseable {
     public record Step(String pass, ProgramName.Family family, boolean fullscreen, List<String> reads, List<String> writes,
                        int uboBytes, Set<Integer> samplerBindings) {}
 
-    private record GpuMesh(RtMemory.Buf vertices, RtMemory.Buf indices, int indexCount) {}
+    private record GpuMesh(RtMemory.Buf vertices, RtMemory.Buf indices, IrisGeometrySource.Mesh source) {}
 
     private final VkDevice device;
     private final RtMemory memory;
@@ -166,7 +169,7 @@ public final class IrisForwardExecutor implements AutoCloseable {
     private RtMemory.Img white;
     private boolean imagesInitialized;
     private int currentFrameSlot = -1;
-    private final List<List<RtMemory.Buf>> meshBufRing = new ArrayList<>();
+    private final List<Map<String, GpuMesh>> meshBufRing = new ArrayList<>();
 
     private final Map<String, Long> pipelines = new LinkedHashMap<>();
     private IrisPassGraph.FullResult graph;
@@ -187,7 +190,7 @@ public final class IrisForwardExecutor implements AutoCloseable {
         this.targets = IrisTargets.create(settings);
         this.expressions = new IrisExpressionUniforms(settings);
         for (int i = 0; i < FRAME_SLOTS; i++) {
-            meshBufRing.add(new ArrayList<>());
+            meshBufRing.add(new LinkedHashMap<>());
         }
         initVulkan();
     }
@@ -199,7 +202,7 @@ public final class IrisForwardExecutor implements AutoCloseable {
         this.destroyAfterSubmit = null;
         this.engineColorFormat = VK10.VK_FORMAT_UNDEFINED;
         for (int i = 0; i < FRAME_SLOTS; i++) {
-            meshBufRing.add(new ArrayList<>());
+            meshBufRing.add(new LinkedHashMap<>());
         }
     }
 
@@ -296,8 +299,11 @@ public final class IrisForwardExecutor implements AutoCloseable {
             RtFailure.check(VK10.vkCreateDescriptorSetLayout(device, li, null, p), "iris_fwd_set_layout");
             descriptorSetLayout = p.get(0);
 
+            var meshTranslation = VkPushConstantRange.calloc(1, stack);
+            meshTranslation.get(0).stageFlags(VK10.VK_SHADER_STAGE_VERTEX_BIT).offset(0)
+                .size(MESH_TRANSLATION_BYTES);
             VkPipelineLayoutCreateInfo pli = VkPipelineLayoutCreateInfo.calloc(stack).sType$Default()
-                .pSetLayouts(stack.longs(descriptorSetLayout));
+                .pSetLayouts(stack.longs(descriptorSetLayout)).pPushConstantRanges(meshTranslation);
             RtFailure.check(VK10.vkCreatePipelineLayout(device, pli, null, p), "iris_fwd_pipe_layout");
             pipelineLayout = p.get(0);
 
@@ -652,11 +658,6 @@ public final class IrisForwardExecutor implements AutoCloseable {
         ensureImages(in.width(), in.height());
         currentFrameSlot = (currentFrameSlot + 1) % FRAME_SLOTS;
         int slot = currentFrameSlot;
-        for (RtMemory.Buf buf : meshBufRing.get(slot)) {
-            memory.destroy(buf);
-        }
-        meshBufRing.get(slot).clear();
-
         Map<String, GpuMesh> gpuMeshes = uploadMeshes(in.meshes(), slot);
         Map<String, float[]> baseUniforms = baseUniforms(in);
         Map<String, float[]> extra = new LinkedHashMap<>(in.uniforms());
@@ -730,22 +731,55 @@ public final class IrisForwardExecutor implements AutoCloseable {
 
     private Map<String, GpuMesh> uploadMeshes(Map<String, IrisGeometrySource.Mesh> meshes, int slot) {
         Map<String, GpuMesh> out = new LinkedHashMap<>();
+        Map<String, GpuMesh> previous = meshBufRing.get(slot);
         for (Map.Entry<String, IrisGeometrySource.Mesh> e : meshes.entrySet()) {
             IrisGeometrySource.Mesh mesh = e.getValue();
             if (mesh == null || mesh.vertices().length == 0 || mesh.indices().length == 0) {
                 continue;
             }
-            RtMemory.Buf vb = memory.createBuffer("iris_mesh_v_" + e.getKey(), mesh.vertices().length * 4L,
-                VK10.VK_BUFFER_USAGE_VERTEX_BUFFER_BIT, true);
-            MemoryUtil.memByteBuffer(vb.mapped, mesh.vertices().length * 4).asFloatBuffer().put(mesh.vertices());
-            RtMemory.Buf ib = memory.createBuffer("iris_mesh_i_" + e.getKey(), mesh.indices().length * 4L,
-                VK10.VK_BUFFER_USAGE_INDEX_BUFFER_BIT, true);
-            MemoryUtil.memByteBuffer(ib.mapped, mesh.indices().length * 4).asIntBuffer().put(mesh.indices());
-            meshBufRing.get(slot).add(vb);
-            meshBufRing.get(slot).add(ib);
-            out.put(e.getKey(), new GpuMesh(vb, ib, mesh.indices().length));
+            GpuMesh cached = previous.get(e.getKey());
+            GpuMesh gpu;
+            if (cached != null && mesh.vertices() == cached.source().vertices() && mesh.indices() == cached.source().indices()) {
+                gpu = new GpuMesh(cached.vertices(), cached.indices(), mesh);
+            } else {
+                gpu = uploadMesh(e.getKey(), mesh, cached);
+            }
+            previous.put(e.getKey(), gpu);
+            out.put(e.getKey(), gpu);
         }
+        previous.entrySet().removeIf(e -> {
+            if (out.containsKey(e.getKey())) return false;
+            memory.destroy(e.getValue().vertices());
+            memory.destroy(e.getValue().indices());
+            return true;
+        });
         return out;
+    }
+
+    private GpuMesh uploadMesh(String name, IrisGeometrySource.Mesh mesh, GpuMesh previous) {
+        int vertexBytes = Math.multiplyExact(mesh.vertices().length, Float.BYTES);
+        int indexBytes = Math.multiplyExact(mesh.indices().length, Integer.BYTES);
+        var oldVertices = previous == null ? null : previous.vertices();
+        var oldIndices = previous == null ? null : previous.indices();
+        var vb = oldVertices;
+        var ib = oldIndices;
+        try {
+            if (vb == null || vb.size < vertexBytes) {
+                vb = memory.createBuffer("iris_mesh_v_" + name, vertexBytes, VK10.VK_BUFFER_USAGE_VERTEX_BUFFER_BIT, true);
+            }
+            if (ib == null || ib.size < indexBytes) {
+                ib = memory.createBuffer("iris_mesh_i_" + name, indexBytes, VK10.VK_BUFFER_USAGE_INDEX_BUFFER_BIT, true);
+            }
+            MemoryUtil.memByteBuffer(vb.mapped, vertexBytes).asFloatBuffer().put(mesh.vertices());
+            MemoryUtil.memByteBuffer(ib.mapped, indexBytes).asIntBuffer().put(mesh.indices());
+        } catch (RuntimeException | Error failure) {
+            if (vb != oldVertices) memory.destroy(vb);
+            if (ib != oldIndices) memory.destroy(ib);
+            throw failure;
+        }
+        if (vb != oldVertices && oldVertices != null) memory.destroy(oldVertices);
+        if (ib != oldIndices && oldIndices != null) memory.destroy(oldIndices);
+        return new GpuMesh(vb, ib, mesh);
     }
 
     private Map<String, float[]> baseUniforms(FrameInputs in) {
@@ -1005,9 +1039,13 @@ public final class IrisForwardExecutor implements AutoCloseable {
     }
 
     private void drawMesh(VkCommandBuffer cmd, MemoryStack stack, GpuMesh mesh) {
+        var source = mesh.source();
+        ByteBuffer translation = stack.malloc(MESH_TRANSLATION_BYTES);
+        translation.putFloat(0, source.x()).putFloat(4, source.y()).putFloat(8, source.z());
+        VK10.vkCmdPushConstants(cmd, pipelineLayout, VK10.VK_SHADER_STAGE_VERTEX_BIT, 0, translation);
         VK10.vkCmdBindVertexBuffers(cmd, 0, stack.longs(mesh.vertices().handle), stack.longs(0L));
         VK10.vkCmdBindIndexBuffer(cmd, mesh.indices().handle, 0, VK10.VK_INDEX_TYPE_UINT32);
-        VK10.vkCmdDrawIndexed(cmd, mesh.indexCount(), 1, 0, 0, 0);
+        VK10.vkCmdDrawIndexed(cmd, source.indices().length, 1, 0, 0, 0);
     }
 
     private void recordShadow(VkCommandBuffer cmd, MemoryStack stack, IrisPassGraph.FullPass pass, long pipe,
@@ -1179,9 +1217,10 @@ public final class IrisForwardExecutor implements AutoCloseable {
             VK10.vkDeviceWaitIdle(device);
             destroyPassResources();
             destroyImages();
-            for (List<RtMemory.Buf> slot : meshBufRing) {
-                for (RtMemory.Buf buf : slot) {
-                    memory.destroy(buf);
+            for (Map<String, GpuMesh> slot : meshBufRing) {
+                for (GpuMesh mesh : slot.values()) {
+                    memory.destroy(mesh.vertices());
+                    memory.destroy(mesh.indices());
                 }
                 slot.clear();
             }

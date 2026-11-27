@@ -12,7 +12,15 @@ public final class IrisGeometrySource {
 
     public static final int STRIDE_FLOATS = 29;
 
-    public record Mesh(float[] vertices, int[] indices, int strideFloats) {}
+    public record Mesh(float[] vertices, int[] indices, int strideFloats, float x, float y, float z) {
+        public Mesh(float[] vertices, int[] indices, int strideFloats) {
+            this(vertices, indices, strideFloats, 0f, 0f, 0f);
+        }
+
+        Mesh translated(float dx, float dy, float dz) {
+            return new Mesh(vertices, indices, strideFloats, x + dx, y + dy, z + dz);
+        }
+    }
 
     private IrisGeometrySource() {}
 
@@ -24,7 +32,7 @@ public final class IrisGeometrySource {
         int[] result = new int[original.length - count];
         System.arraycopy(original, 0, result, 0, first);
         System.arraycopy(original, first + count, result, first, original.length - first - count);
-        return new Mesh(mesh.vertices(), result, mesh.strideFloats());
+        return new Mesh(mesh.vertices(), result, mesh.strideFloats(), mesh.x(), mesh.y(), mesh.z());
     }
 
     public static Mesh buildTerrain(DecodedSection section, int pass) {

@@ -30,7 +30,8 @@ class IrisGbGlslTranslatorTest {
             """;
         IrisGbGlslTranslator.Result r = IrisGbGlslTranslator.translate(vs, IrisGlslTranslator.Stage.VERTEX, new LinkedHashMap<>(), "gbuffers_terrain.vsh");
         assertTrue(r.unsupported().isEmpty(), String.join(",", r.unsupported()));
-        assertTrue(r.source().contains("layout(location = 0) in vec3 vaPosition"));
+        assertTrue(r.source().contains("layout(location = 0) in vec3 vkb_meshPosition"));
+        assertTrue(r.source().contains("#define vaPosition (vkb_meshPosition + vkb_meshTranslation)"));
         assertTrue(r.source().contains("layout(location = 1) in vec4 vaColor"));
         assertTrue(r.source().contains("layout(location = 2) in vec2 vaUV0"));
         assertTrue(r.source().contains("uniform VkbIrisUbo"));

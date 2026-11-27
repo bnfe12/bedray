@@ -25,6 +25,7 @@ import java.util.regex.Pattern;
  * Anything outside the catalogs is collected by name in {@link Result#unsupported()}; the caller refuses the pack.
  */
 public final class IrisGbGlslTranslator {
+    public static final int MESH_TRANSLATION_BYTES = 3 * Float.BYTES;
 
     /**
      * @param source         Vulkan GLSL for shaderc/slangc
@@ -226,7 +227,7 @@ public final class IrisGbGlslTranslator {
                             }
                         } else {
                             declaredAttrs.add(name);
-                            repl.append("layout(location = ").append(a.location()).append(") in ").append(type).append(' ').append(name).append(";\n");
+                            repl.append(declareAttribute(name, a));
                         }
                     }
                     case "in", "varying" -> {
@@ -234,7 +235,7 @@ public final class IrisGbGlslTranslator {
                             IrisAttributes.Attr a = IrisAttributes.LOCATIONS.get(name);
                             if (a != null && a.type().equals(type) && !fullscreen) {
                                 declaredAttrs.add(name);
-                                repl.append("layout(location = ").append(a.location()).append(") in ").append(type).append(' ').append(name).append(";\n");
+                                repl.append(declareAttribute(name, a));
                             } else if (fullscreen && name.equals("vaPosition") && type.equals("vec3")) {
                                 usesVaPosition = true;
                             } else if (fullscreen && name.equals("vaUV0") && type.equals("vec2")) {
@@ -454,6 +455,10 @@ public final class IrisGbGlslTranslator {
         uboBytes = (uboBytes + 15) / 16 * 16;
 
         StringBuilder src = new StringBuilder("#version 450\n#extension GL_GOOGLE_cpp_style_line_directive : require\n");
+        if (vertex && !fullscreen && (neededAttrs.contains("vaPosition") || declaredAttrs.contains("vaPosition"))) {
+            src.append("layout(push_constant) uniform VkbMesh { vec3 vkb_meshTranslation; };\n")
+                .append("#define vaPosition (vkb_meshPosition + vkb_meshTranslation)\n");
+        }
         if (fullscreen) {
             if (vertex) src.append(FULLSCREEN_PRELUDE);
             else if (code.contains("vkb_ortho")) src.append(FULLSCREEN_PRELUDE.lines().findFirst().orElseThrow()).append('\n');
@@ -474,7 +479,7 @@ public final class IrisGbGlslTranslator {
         for (String attr : neededAttrs) {
             if (!declaredAttrs.contains(attr)) {
                 IrisAttributes.Attr a = IrisAttributes.LOCATIONS.get(attr);
-                src.append("layout(location = ").append(a.location()).append(") in ").append(a.type()).append(' ').append(attr).append(";\n");
+                src.append(declareAttribute(attr, a));
             }
         }
         if (frontColorOut) {
@@ -501,6 +506,11 @@ public final class IrisGbGlslTranslator {
         return new Result(src.toString(), unsupported, List.copyOf(drawBuffers), Map.copyOf(varyingLocations),
             Collections.unmodifiableMap(new LinkedHashMap<>(uboUsed)), samplerBindings,
             Collections.unmodifiableMap(new LinkedHashMap<>(uboOffsets)), uboBytes);
+    }
+
+    private static String declareAttribute(String name, IrisAttributes.Attr attribute) {
+        String input = name.equals("vaPosition") ? "vkb_meshPosition" : name;
+        return "layout(location = " + attribute.location() + ") in " + attribute.type() + " " + input + ";\n";
     }
 
     private static String applyLegacyAlphaTest(String code, String directive) {

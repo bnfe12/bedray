@@ -6,6 +6,7 @@ import io.github.andrexarlay.vulkancompat.rt.sodium.DecodedSection;
 import io.github.andrexarlay.vulkancompat.rt.sodium.SectionGeometryRegistry;
 
 import java.util.ArrayList;
+import java.util.IdentityHashMap;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -15,9 +16,8 @@ import java.util.Map;
  * Render thread only.
  *
  * <p>Terrain is cached section-local (positions in [0,16], so float precision is exact and {@code at_midBlock} is computed
- * against block-aligned coordinates) and rebuilt only when {@link SectionGeometryRegistry#version()} changes. Each frame the
- * cached sections are offset by {@code sectionOrigin - cameraPosition} and merged, producing camera-relative vertices that
- * match the Iris convention ({@code worldPos = vaPosition + cameraPosition}). Entities arrive already camera-relative from
+ * against block-aligned coordinates). The aggregate uses a nearby integral origin and is rebuilt when the registry or
+ * origin changes. The executor adds {@code origin - cameraPosition} in the vertex shader. Entities arrive camera-relative from
  * the capture ({@link EntityGeometryFrame}). Solid + cutout quads feed "terrain"; translucent quads feed "water".
  */
 public final class IrisFrameGeometry {
@@ -25,36 +25,26 @@ public final class IrisFrameGeometry {
     private record CachedSection(int sx, int sy, int sz, IrisGeometrySource.Mesh terrain, IrisGeometrySource.Mesh water) {}
 
     private long version = -1;
-    private final List<CachedSection> sections = new ArrayList<>();
+    private Map<DecodedSection, CachedSection> sections = new IdentityHashMap<>();
+    private double originX, originY, originZ;
+    private IrisGeometrySource.Mesh terrain;
+    private IrisGeometrySource.Mesh water;
 
     public Map<String, IrisGeometrySource.Mesh> build(double camX, double camY, double camZ, EntityGeometryFrame entityFrame) {
         long v = SectionGeometryRegistry.INSTANCE.version();
-        if (v != version) {
-            refresh();
-            version = v;
+        boolean rebase = Math.abs(originX - camX) > 128 || Math.abs(originY - camY) > 128 || Math.abs(originZ - camZ) > 128;
+        if (rebase) {
+            originX = Math.floor(camX);
+            originY = Math.floor(camY);
+            originZ = Math.floor(camZ);
         }
-        List<IrisGeometrySource.Mesh> terrainParts = new ArrayList<>();
-        List<IrisGeometrySource.Mesh> waterParts = new ArrayList<>();
-        for (CachedSection s : sections) {
-            float ox = (float) (s.sx * 16.0 - camX);
-            float oy = (float) (s.sy * 16.0 - camY);
-            float oz = (float) (s.sz * 16.0 - camZ);
-            if (s.terrain != null) {
-                terrainParts.add(offset(s.terrain, ox, oy, oz));
-            }
-            if (s.water != null) {
-                waterParts.add(offset(s.water, ox, oy, oz));
-            }
-        }
+        if (v != version || rebase) refresh(v);
         Map<String, IrisGeometrySource.Mesh> out = new LinkedHashMap<>();
-        IrisGeometrySource.Mesh terrain = merge(terrainParts);
-        if (terrain.vertices().length > 0) {
-            out.put("terrain", terrain);
-        }
-        IrisGeometrySource.Mesh water = merge(waterParts);
-        if (water.vertices().length > 0) {
-            out.put("water", water);
-        }
+        float x = (float) (originX - camX);
+        float y = (float) (originY - camY);
+        float z = (float) (originZ - camZ);
+        if (terrain.indices().length > 0) out.put("terrain", terrain.translated(x, y, z));
+        if (water.indices().length > 0) out.put("water", water.translated(x, y, z));
         if (entityFrame != null && entityFrame.vertexData() != null && entityFrame.indexData() != null
             && entityFrame.totalVertices() > 0 && entityFrame.totalIndices() >= 3) {
             var entities = IrisGeometrySource.buildEntities(entityFrame.vertexData(), entityFrame.indexData());
@@ -69,15 +59,29 @@ public final class IrisFrameGeometry {
         return out;
     }
 
-    private void refresh() {
-        sections.clear();
+    private void refresh(long registryVersion) {
+        Map<DecodedSection, CachedSection> current = new IdentityHashMap<>();
+        List<IrisGeometrySource.Mesh> terrainParts = new ArrayList<>();
+        List<IrisGeometrySource.Mesh> waterParts = new ArrayList<>();
         SectionGeometryRegistry.INSTANCE.forEachSection(sec -> {
-            IrisGeometrySource.Mesh terrain = merge(List.of(local(sec, DecodedSection.PASS_SOLID), local(sec, DecodedSection.PASS_CUTOUT)));
-            IrisGeometrySource.Mesh water = local(sec, DecodedSection.PASS_TRANSLUCENT);
-            sections.add(new CachedSection(sec.sectionX, sec.sectionY, sec.sectionZ,
-                terrain.vertices().length > 0 ? terrain : null,
-                water.vertices().length > 0 ? water : null));
+            CachedSection s = sections.get(sec);
+            if (s == null) {
+                var solid = local(sec, DecodedSection.PASS_SOLID);
+                var cutout = local(sec, DecodedSection.PASS_CUTOUT);
+                s = new CachedSection(sec.sectionX, sec.sectionY, sec.sectionZ,
+                    merge(List.of(solid, cutout)), local(sec, DecodedSection.PASS_TRANSLUCENT));
+            }
+            current.put(sec, s);
+            float x = (float) (s.sx * 16.0 - originX);
+            float y = (float) (s.sy * 16.0 - originY);
+            float z = (float) (s.sz * 16.0 - originZ);
+            if (s.terrain.indices().length > 0) terrainParts.add(s.terrain.translated(x, y, z));
+            if (s.water.indices().length > 0) waterParts.add(s.water.translated(x, y, z));
         });
+        terrain = merge(terrainParts);
+        water = merge(waterParts);
+        sections = current;
+        version = registryVersion;
     }
 
     private static IrisGeometrySource.Mesh local(DecodedSection sec, int pass) {
@@ -85,19 +89,7 @@ public final class IrisFrameGeometry {
             sec.passQuadStart(pass), sec.quadsInPass(pass), 0f, 0f, 0f);
     }
 
-    /** Copies a mesh, translating only the position components (stride layout: pos3 first). {@code at_midBlock} is preserved. */
-    static IrisGeometrySource.Mesh offset(IrisGeometrySource.Mesh m, float ox, float oy, float oz) {
-        float[] v = m.vertices().clone();
-        int stride = m.strideFloats();
-        for (int i = 0; i + 2 < v.length; i += stride) {
-            v[i] += ox;
-            v[i + 1] += oy;
-            v[i + 2] += oz;
-        }
-        return new IrisGeometrySource.Mesh(v, m.indices(), stride);
-    }
-
-    /** Concatenates meshes into one, rebasing each part's indices by the running vertex count. */
+    /** Concatenates and positions meshes, rebasing each part's indices by the running vertex count. */
     static IrisGeometrySource.Mesh merge(List<IrisGeometrySource.Mesh> parts) {
         int stride = IrisGeometrySource.STRIDE_FLOATS;
         int totalV = 0;
@@ -113,6 +105,13 @@ public final class IrisFrameGeometry {
         int base = 0;
         for (IrisGeometrySource.Mesh m : parts) {
             System.arraycopy(m.vertices(), 0, v, vo, m.vertices().length);
+            if (m.x() != 0f || m.y() != 0f || m.z() != 0f) {
+                for (int i = vo; i < vo + m.vertices().length; i += stride) {
+                    v[i] += m.x();
+                    v[i + 1] += m.y();
+                    v[i + 2] += m.z();
+                }
+            }
             for (int i = 0; i < m.indices().length; i++) {
                 idx[io + i] = m.indices()[i] + base;
             }
