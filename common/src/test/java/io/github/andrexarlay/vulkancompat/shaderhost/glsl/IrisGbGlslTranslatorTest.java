@@ -62,6 +62,38 @@ class IrisGbGlslTranslatorTest {
     }
 
     @Test
+    void initializedUniformUsesLiveBindingOrPackDefault() throws SpirvCompiler.SpirvCompileException {
+        String fragment = """
+            #version 130
+            uniform bool packFog = false;
+            uniform float cloudHeight = 192.0;
+            void main() { gl_FragColor = vec4(packFog ? 1.0 : cloudHeight); }
+            """;
+        var result = IrisGbGlslTranslator.translate(fragment, IrisGlslTranslator.Stage.FRAGMENT,
+            new LinkedHashMap<>(), "shadow.fsh");
+        assertTrue(result.unsupported().isEmpty(), result.unsupported().toString());
+        assertTrue(result.source().contains("const bool packFog = false;"));
+        assertEquals("float", result.uboUsed().get("cloudHeight"));
+        assertTrue(SpirvCompiler.isValidSpirv(SpirvCompiler.compile(result.source(),
+            IrisGlslTranslator.Stage.FRAGMENT, "shadow.fsh")));
+    }
+
+    @Test
+    void compatibilityFogReadsTheLiveFogRange() throws SpirvCompiler.SpirvCompileException {
+        String fragment = """
+            #version 130
+            void main() { gl_FragColor = gl_Fog.color * ((2.0 - gl_Fog.start) * gl_Fog.scale); }
+            """;
+        var result = IrisGbGlslTranslator.translate(fragment, IrisGlslTranslator.Stage.FRAGMENT,
+            new LinkedHashMap<>(), "gbuffers_textured.fsh");
+        assertTrue(result.unsupported().isEmpty(), result.unsupported().toString());
+        assertEquals("float", result.uboUsed().get("fogStart"));
+        assertEquals("float", result.uboUsed().get("fogEnd"));
+        assertTrue(SpirvCompiler.isValidSpirv(SpirvCompiler.compile(result.source(),
+            IrisGlslTranslator.Stage.FRAGMENT, "gbuffers_textured.fsh")));
+    }
+
+    @Test
     void legacyAlphaTestRunsAfterAnEarlyReturn() throws SpirvCompiler.SpirvCompileException {
         String fragment = """
             #version 120

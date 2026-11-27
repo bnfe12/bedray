@@ -42,7 +42,8 @@ public final class IrisGbGlslTranslator {
     private static final Pattern VERSION_LINE = Pattern.compile("(?m)^[ \\t]*#[ \\t]*version[^\\n]*$");
     private static final Pattern DECL = Pattern.compile(
         "^\\s*(?:layout\\s*\\(([^)]*)\\)\\s*)?((?:(?:flat|smooth|noperspective|centroid|invariant)\\s+)*)"
-            + "(uniform|in|out|varying|attribute)\\s+(?:(?:lowp|mediump|highp)\\s+)?(\\w+)\\s+([\\w\\s,\\[\\]]+?)\\s*;\\s*$");
+            + "(uniform|in|out|varying|attribute)\\s+(?:(?:lowp|mediump|highp)\\s+)?(\\w+)\\s+([\\w\\s,\\[\\]]+?)"
+            + "\\s*(?:=\\s*([^;]+?))?\\s*;\\s*$");
     private static final Pattern BLOCK = Pattern.compile("^\\s*(?:layout\\s*\\([^)]*\\)\\s*)?(?:uniform|buffer|readonly\\s+buffer|writeonly\\s+buffer)\\s+\\w+\\s*\\{?\\s*$");
     private static final Pattern TARGETS = Pattern.compile("/\\*\\s*(RENDERTARGETS|DRAWBUFFERS)\\s*:\\s*([0-9, ]+?)\\s*\\*/");
     private static final Pattern FRAGDATA = Pattern.compile("\\bgl_FragData\\s*\\[\\s*(\\d+)\\s*\\]");
@@ -159,6 +160,7 @@ public final class IrisGbGlslTranslator {
             String interp = d.group(2) == null ? "" : d.group(2).trim();
             String storage = d.group(3);
             String type = d.group(4);
+            String initializer = d.group(6);
             List<String> names = new ArrayList<>();
             for (String n : d.group(5).split(",")) {
                 if (!n.isBlank()) {
@@ -198,6 +200,10 @@ public final class IrisGbGlslTranslator {
                             }
                         } else if (exprLayout.types().containsKey(name)) {
                             uboUsed.put(name, type);
+                        } else if (initializer != null && names.size() == 1) {
+                            // An unbound uniform retains the pack's OpenGL link-time value.
+                            repl.append("const ").append(type).append(' ').append(name)
+                                .append(" = ").append(initializer).append(";\n");
                         } else {
                             discardedInputs.put(name, "uniform " + type + " " + name);
                         }
@@ -368,6 +374,20 @@ public final class IrisGbGlslTranslator {
             varyingLocation(varyingLocations, varyingWidths, "vec4", "vkb_Color");
             code = code.replaceAll("\\bgl_FrontColor\\b", "vkb_Color");
             frontColorOut = true;
+        }
+
+        if (code.matches("(?s).*\\bgl_Fog\\s*\\.\\s*scale\\b.*")) {
+            uboUsed.putIfAbsent("fogStart", "float");
+            uboUsed.putIfAbsent("fogEnd", "float");
+            code = code.replaceAll("\\bgl_Fog\\s*\\.\\s*scale\\b", "(1.0 / (fogEnd - fogStart))");
+        }
+        for (String field : List.of("Start", "End", "Color")) {
+            String member = "fog" + field;
+            String access = "\\bgl_Fog\\s*\\.\\s*" + field.toLowerCase(java.util.Locale.ROOT) + "\\b";
+            if (Pattern.compile(access).matcher(code).find()) {
+                uboUsed.putIfAbsent(member, IrisUniforms.UBO.get(member));
+                code = code.replaceAll(access, field.equals("Color") ? "vec4(fogColor.rgb, 1.0)" : member);
+            }
         }
 
         boolean fogCoord = code.matches("(?s).*\\bgl_FogFragCoord\\b.*");
