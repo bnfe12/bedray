@@ -66,6 +66,7 @@ import java.nio.ByteBuffer;
 import java.nio.ByteOrder;
 import java.nio.LongBuffer;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.Collections;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
@@ -166,6 +167,9 @@ public final class IrisForwardExecutor implements AutoCloseable {
     private long pipelineLayout;
     private long descriptorPool;
     private long[][] descriptorSets;
+    private int[][] passSamplerBindings;
+    private long[][][] boundSamplerViews;
+    private boolean[][] uniformDescriptorWritten;
     private RtMemory.Buf[][] uboBufs;
     private int maxSamplerBinding = 26;
 
@@ -282,8 +286,12 @@ public final class IrisForwardExecutor implements AutoCloseable {
             }
         }
         int max = 26;
-        for (IrisPassGraph.FullPass pass : result.passes()) {
-            for (int binding : pass.allSamplerBindings()) {
+        int passCount = result.passes().size();
+        passSamplerBindings = new int[passCount][];
+        for (int i = 0; i < passCount; i++) {
+            int[] bindings = result.passes().get(i).allSamplerBindings().stream().mapToInt(Integer::intValue).sorted().toArray();
+            passSamplerBindings[i] = bindings;
+            for (int binding : bindings) {
                 max = Math.max(max, binding);
             }
         }
@@ -328,6 +336,8 @@ public final class IrisForwardExecutor implements AutoCloseable {
             descriptorPool = p.get(0);
 
             descriptorSets = new long[FRAME_SLOTS][MAX_PASS_SETS];
+            boundSamplerViews = new long[FRAME_SLOTS][passCount][];
+            uniformDescriptorWritten = new boolean[FRAME_SLOTS][passCount];
             uboBufs = new RtMemory.Buf[FRAME_SLOTS][MAX_PASS_SETS];
             LongBuffer layouts = stack.mallocLong(MAX_PASS_SETS);
             for (int i = 0; i < MAX_PASS_SETS; i++) {
@@ -341,7 +351,8 @@ public final class IrisForwardExecutor implements AutoCloseable {
                 for (int i = 0; i < MAX_PASS_SETS; i++) {
                     descriptorSets[slot][i] = pSets.get(i);
                 }
-                for (int i = 0; i < result.passes().size() && i < MAX_PASS_SETS; i++) {
+                for (int i = 0; i < passCount && i < MAX_PASS_SETS; i++) {
+                    boundSamplerViews[slot][i] = new long[passSamplerBindings[i].length];
                     uboBufs[slot][i] = memory.createBuffer("iris_fwd_ubo_" + slot + "_" + i,
                         Math.max(16, result.passes().get(i).uboBytes()), VK10.VK_BUFFER_USAGE_UNIFORM_BUFFER_BIT, true);
                 }
@@ -387,6 +398,8 @@ public final class IrisForwardExecutor implements AutoCloseable {
             uboBufs = null;
         }
         descriptorSets = null;
+        boundSamplerViews = null;
+        uniformDescriptorWritten = null;
     }
 
     private long createPipeline(MemoryStack stack, IrisPassGraph.FullPass pass) {
@@ -599,6 +612,13 @@ public final class IrisForwardExecutor implements AutoCloseable {
     }
 
     private void destroyImages() {
+        if (boundSamplerViews != null) {
+            for (long[][] slot : boundSamplerViews) {
+                for (long[] views : slot) {
+                    if (views != null) Arrays.fill(views, 0);
+                }
+            }
+        }
         if (reverseDepth != null) {
             reverseDepth.close();
             reverseDepth = null;
@@ -972,26 +992,42 @@ public final class IrisForwardExecutor implements AutoCloseable {
     private void updateDescriptors(MemoryStack stack, int slot, int passIdx, IrisPassGraph.FullPass pass, FrameInputs in,
                                    Set<Integer> mipmapped) {
         long dSet = descriptorSets[slot][passIdx];
-        Set<Integer> bindings = new TreeSet<>(pass.allSamplerBindings());
+        int[] bindings = passSamplerBindings[passIdx];
+        long[] previousViews = boundSamplerViews[slot][passIdx];
         Set<Integer> shadow = shadowSamplerBindings.getOrDefault(pass.name(), Set.of());
-        VkDescriptorImageInfo.Buffer imgs = VkDescriptorImageInfo.calloc(bindings.size(), stack);
-        VkWriteDescriptorSet.Buffer writes = VkWriteDescriptorSet.calloc(bindings.size() + 1, stack);
-        int i = 0;
-        for (int b : bindings) {
-            boolean depth = b == 1 || b == OPAQUE_DEPTH_BINDING || b == PRE_HAND_DEPTH_BINDING || b == 19 || b == 20;
+        VkDescriptorImageInfo.Buffer imgs = null;
+        VkWriteDescriptorSet.Buffer writes = null;
+        int writeCount = 0;
+        for (int i = 0; i < bindings.length; i++) {
+            int b = bindings[i];
             boolean mips = mipmapped.contains(colorTargetForBinding(b));
+            long view = viewForBinding(b, in, mips);
+            // Engine-owned atlas and lightmap views can be replaced independently of this executor.
+            if (b != 23 && b != 26 && view == previousViews[i]) continue;
+            if (writes == null) {
+                imgs = VkDescriptorImageInfo.calloc(bindings.length, stack);
+                writes = VkWriteDescriptorSet.calloc(bindings.length + 1, stack);
+            }
+            boolean depth = b == 1 || b == OPAQUE_DEPTH_BINDING || b == PRE_HAND_DEPTH_BINDING || b == 19 || b == 20;
             long sampler = shadow.contains(b) ? compareSampler : depth ? nearestSampler : mips ? mipSampler : linearSampler;
-            imgs.get(i).sampler(sampler).imageView(viewForBinding(b, in, mips))
+            imgs.get(writeCount).sampler(sampler).imageView(view)
                 .imageLayout(VK10.VK_IMAGE_LAYOUT_GENERAL);
-            writes.get(i).sType$Default().dstSet(dSet).dstBinding(b)
-                .descriptorType(VK10.VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER).descriptorCount(1).pImageInfo(imgs.slice(i, 1));
-            i++;
+            writes.get(writeCount).sType$Default().dstSet(dSet).dstBinding(b)
+                .descriptorType(VK10.VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER).descriptorCount(1)
+                .pImageInfo(imgs.slice(writeCount, 1));
+            writeCount++;
+            previousViews[i] = view;
         }
-        VkDescriptorBufferInfo.Buffer uboInfo = VkDescriptorBufferInfo.calloc(1, stack);
-        uboInfo.get(0).buffer(uboBufs[slot][passIdx].handle).offset(0).range(Math.max(16, pass.uboBytes()));
-        writes.get(i).sType$Default().dstSet(dSet).dstBinding(IrisUniforms.UBO_BINDING)
-            .descriptorType(VK10.VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER).descriptorCount(1).pBufferInfo(uboInfo);
-        VK10.vkUpdateDescriptorSets(device, writes, null);
+        if (!uniformDescriptorWritten[slot][passIdx]) {
+            if (writes == null) writes = VkWriteDescriptorSet.calloc(1, stack);
+            VkDescriptorBufferInfo.Buffer uboInfo = VkDescriptorBufferInfo.calloc(1, stack);
+            uboInfo.get(0).buffer(uboBufs[slot][passIdx].handle).offset(0).range(Math.max(16, pass.uboBytes()));
+            writes.get(writeCount).sType$Default().dstSet(dSet).dstBinding(IrisUniforms.UBO_BINDING)
+                .descriptorType(VK10.VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER).descriptorCount(1).pBufferInfo(uboInfo);
+            writeCount++;
+            uniformDescriptorWritten[slot][passIdx] = true;
+        }
+        if (writes != null) VK10.vkUpdateDescriptorSets(device, writes.limit(writeCount), null);
     }
 
     private void transitionAll(VkCommandBuffer cmd) {
