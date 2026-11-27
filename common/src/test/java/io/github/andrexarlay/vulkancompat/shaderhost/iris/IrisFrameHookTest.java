@@ -24,6 +24,7 @@ import java.io.IOException;
 import java.lang.reflect.Field;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.Map;
 
 import static org.junit.jupiter.api.Assertions.*;
 import static org.junit.jupiter.api.Assumptions.assumeTrue;
@@ -195,6 +196,17 @@ class IrisFrameHookTest {
             IrisFrameHook.logLine(ShaderHostKind.IRIS, ShaderHostKind.IRIS, ShaderHostState.READY, 2, true, null));
         assertEquals("[VKB-IRIS] requested=iris active=iris state=READY passes=2 recorded=false reason=\"no_device\"",
             IrisFrameHook.logLine(ShaderHostKind.IRIS, ShaderHostKind.IRIS, ShaderHostState.READY, 2, false, "no_device"));
+    }
+
+    @Test
+    void temporalDepthRequiresThePackAaOptionToBeOff() {
+        assertTrue(IrisRenderBridge.packTaaDisabled(Map.of("TAA", "false")));
+        assertTrue(IrisRenderBridge.packTaaDisabled(Map.of("TAA_DEFINE", "0")));
+        assertFalse(IrisRenderBridge.packTaaDisabled(Map.of()));
+        assertFalse(IrisRenderBridge.packTaaDisabled(Map.of("TAA", "true")));
+        assertFalse(IrisRenderBridge.packTaaDisabled(Map.of("TAA_DEFINE", "-1")));
+        assertFalse(IrisRenderBridge.packTaaDisabled(Map.of("TAA_DEFINE", "1")));
+        assertFalse(IrisRenderBridge.packTaaDisabled(Map.of("TAA", "true", "TAA_DEFINE", "0")));
     }
 
     // --- Helpers ---

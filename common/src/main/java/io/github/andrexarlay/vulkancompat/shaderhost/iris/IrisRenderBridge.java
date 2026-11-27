@@ -427,7 +427,15 @@ public final class IrisRenderBridge {
         IrisShaderHost host = ShaderHosts.iris();
         IrisPackSettings settings = host == null ? null : host.activeSettings();
         // The provider supplies jitter and accumulation. The pack must expose its own TAA switch and have it off.
-        return settings != null && "false".equalsIgnoreCase(settings.options().get("TAA"));
+        return settings != null && packTaaDisabled(settings.options());
+    }
+
+    static boolean packTaaDisabled(Map<String, String> options) {
+        String toggle = options.get("TAA");
+        String mode = options.get("TAA_DEFINE");
+        return (toggle != null || mode != null)
+            && (toggle == null || "false".equalsIgnoreCase(toggle))
+            && (mode == null || "0".equals(mode));
     }
 
     public static FrameContext.ImageRef reverseDepthForColor(long colorImage) {

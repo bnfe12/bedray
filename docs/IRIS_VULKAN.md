@@ -22,9 +22,11 @@ The raster host takes `depthtex1` before translucent geometry and `depthtex2` be
 `item.properties` IDs are applied to the index ranges of captured item stack draws. For spatial scaling the
 isolated world target carries the pack's final color into the Bedray upscaler.
 
-Developer builds can try `-Dbedray.iris.dlss=true` with DLSS selected in Bedray and `TAA=false` saved in a
-pack's options. This path uses jitter and temporal accumulation from DLSS, reverse-Z depth from the same
-pack frame, and camera reprojection. Dynamic object motion and Frame Generation still need pack guides.
+Developer builds can try `-Dbedray.iris.dlss=true` with DLSS selected in Bedray and the pack's own TAA
+disabled in its sibling `<pack filename>.txt`. Set `TAA=false` for BSL 10.1.8 or `TAA_DEFINE=0` for
+Complementary Reimagined r5.9.3. DLSS uses its own jitter and accumulation, reverse-Z depth from the
+same pack frame, and camera reprojection. Dynamic object motion and Frame Generation still need pack
+guides. Use `-Dbedray.iris.logFrames=true` to capture a status line for every frame.
 
 The sections below describe the original fullscreen-only path and its development history.
 
