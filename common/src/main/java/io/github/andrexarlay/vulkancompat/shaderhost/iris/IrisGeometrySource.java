@@ -1,6 +1,8 @@
 package io.github.andrexarlay.vulkancompat.shaderhost.iris;
 
 import io.github.andrexarlay.vulkancompat.rt.sodium.DecodedSection;
+import java.util.ArrayList;
+import java.util.List;
 
 /**
  * Maps captured world geometry (Sodium DecodedSection / RT entity interleaved buffers) into the Iris gbuffers vertex layout:
@@ -12,13 +14,19 @@ public final class IrisGeometrySource {
 
     public static final int STRIDE_FLOATS = 29;
 
-    public record Mesh(float[] vertices, int[] indices, int strideFloats, float x, float y, float z) {
+    record ItemDraw(int first, int count, int itemId) {}
+
+    public record Mesh(float[] vertices, int[] indices, int strideFloats, float x, float y, float z, List<ItemDraw> itemDraws) {
         public Mesh(float[] vertices, int[] indices, int strideFloats) {
-            this(vertices, indices, strideFloats, 0f, 0f, 0f);
+            this(vertices, indices, strideFloats, 0f, 0f, 0f, List.of());
         }
 
         Mesh translated(float dx, float dy, float dz) {
-            return new Mesh(vertices, indices, strideFloats, x + dx, y + dy, z + dz);
+            return new Mesh(vertices, indices, strideFloats, x + dx, y + dy, z + dz, itemDraws);
+        }
+
+        Mesh withItemDraws(List<ItemDraw> draws) {
+            return new Mesh(vertices, indices, strideFloats, x, y, z, List.copyOf(draws));
         }
     }
 
@@ -32,7 +40,18 @@ public final class IrisGeometrySource {
         int[] result = new int[original.length - count];
         System.arraycopy(original, 0, result, 0, first);
         System.arraycopy(original, first + count, result, first, original.length - first - count);
-        return new Mesh(mesh.vertices(), result, mesh.strideFloats(), mesh.x(), mesh.y(), mesh.z());
+        int excludedEnd = first + count;
+        List<ItemDraw> draws = new ArrayList<>();
+        for (ItemDraw draw : mesh.itemDraws()) {
+            int start = draw.first();
+            int end = start + draw.count();
+            int remaining = draw.count() - Math.max(0, Math.min(end, excludedEnd) - Math.max(start, first));
+            if (remaining > 0) {
+                int shifted = start - Math.min(count, Math.max(0, start - first));
+                draws.add(new ItemDraw(shifted, remaining, draw.itemId()));
+            }
+        }
+        return new Mesh(mesh.vertices(), result, mesh.strideFloats(), mesh.x(), mesh.y(), mesh.z(), List.copyOf(draws));
     }
 
     public static Mesh buildTerrain(DecodedSection section, int pass) {

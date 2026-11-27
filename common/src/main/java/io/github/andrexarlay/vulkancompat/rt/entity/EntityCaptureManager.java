@@ -74,6 +74,8 @@ public final class EntityCaptureManager {
 
     // Active frame staging
     private final List<EntityGeometryFrame.CapturedEntity> stagedEntities = new ArrayList<>();
+    private final List<EntityGeometryFrame.ItemDraw> stagedItemDraws = new ArrayList<>();
+    private Identifier renderedItem;
     private final List<EntitySceneRecord> stagedSceneRecords = new ArrayList<>();
     private final List<EntityMaterialRecord> stagedMaterialRecords = new ArrayList<>();
     private final CapturedVertexConsumer frameConsumer = new CapturedVertexConsumer();
@@ -159,6 +161,8 @@ public final class EntityCaptureManager {
         this.captureFrameId = frameId;
         this.renderFrameId = -1;
         stagedEntities.clear();
+        stagedItemDraws.clear();
+        renderedItem = null;
         stagedSceneRecords.clear();
         stagedMaterialRecords.clear();
         frameConsumer.clear();
@@ -250,9 +254,11 @@ public final class EntityCaptureManager {
                 }
             }
             int modelStartVert = frameConsumer.getVertexCount();
+            int firstIndex = frameConsumer.getIndexCount();
             frameConsumer.setTexture(slot, null);
             model.renderToBuffer(poseStack, frameConsumer, light, overlay, color);
             frameConsumer.flushRemaining();
+            addItemDraw(firstIndex);
             int modelEndVert = frameConsumer.getVertexCount();
             if (slot > 0 && EntityTextureAtlas.INSTANCE.hasEmission(slot) && modelEndVert > modelStartVert) {
                 stageCapturedQuadsEmitters(slot, modelStartVert, modelEndVert, 1.8f);
@@ -293,6 +299,7 @@ public final class EntityCaptureManager {
             beginEntity(-1, "item", poseStack != null ? poseStack.last().pose() : null, EntityGeometryFrame.CapturedEntity.FLAG_ITEM);
         }
 
+        int firstIndex = frameConsumer.getIndexCount();
         PoseStack.Pose pose = poseStack != null ? poseStack.last() : null;
         for (BakedQuad quad : itemQuads.all()) {
             if (quad == null) continue;
@@ -331,10 +338,27 @@ public final class EntityCaptureManager {
             }
         }
         frameConsumer.setTexture(0, null);
+        if (renderedItem != null) {
+            frameConsumer.flushRemaining();
+            addItemDraw(firstIndex);
+        }
         if (implicit) {
             endEntity();
         }
         return false;
+    }
+
+    public synchronized Identifier swapRenderedItem(Identifier itemKey) {
+        Identifier previous = renderedItem;
+        renderedItem = open && io.github.andrexarlay.vulkancompat.rt.sodium.RtGeometryGate.irisActive() ? itemKey : null;
+        return previous;
+    }
+
+    private void addItemDraw(int firstIndex) {
+        int count = frameConsumer.getIndexCount() - firstIndex;
+        if (renderedItem != null && count > 0) {
+            stagedItemDraws.add(new EntityGeometryFrame.ItemDraw(firstIndex, count, renderedItem));
+        }
     }
 
     /**
@@ -1318,7 +1342,8 @@ public final class EntityCaptureManager {
             indexData,
             null,
             null,
-            null
+            null,
+            stagedItemDraws
         );
 
         // Track per-frame vertex/index count for diagnostics

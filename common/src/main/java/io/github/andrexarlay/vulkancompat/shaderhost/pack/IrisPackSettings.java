@@ -28,18 +28,20 @@ public final class IrisPackSettings {
     private final String profile;
     private final Map<String, String> options;
     private final Map<String, IrisCustomTextures.Pixels> customTextures;
+    private final Map<String, Integer> itemIds;
 
     private IrisPackSettings(PackProperties props, Set<String> dimensionFolders, String profile, Map<String, String> options) {
-        this(props, dimensionFolders, profile, options, Map.of());
+        this(props, dimensionFolders, profile, options, Map.of(), Map.of());
     }
 
     private IrisPackSettings(PackProperties props, Set<String> dimensionFolders, String profile, Map<String, String> options,
-                             Map<String, IrisCustomTextures.Pixels> customTextures) {
+                             Map<String, IrisCustomTextures.Pixels> customTextures, Map<String, Integer> itemIds) {
         this.props = props;
         this.dimensionFolders = dimensionFolders;
         this.profile = profile;
         this.options = options;
         this.customTextures = Map.copyOf(customTextures);
+        this.itemIds = Map.copyOf(itemIds);
     }
 
     public static IrisPackSettings parse(PackProperties props, Set<String> dimensionFolders) {
@@ -89,13 +91,7 @@ public final class IrisPackSettings {
             try {
                 boolean stable = false;
                 for (int attempt = 0; attempt < 8; attempt++) {
-                    Map<String, String> macros = IrisStandardMacros.rasterMacros();
-                    macros.put("true", "1");
-                    macros.put("false", "0");
-                    options.forEach((name, value) -> {
-                        if (!"false".equalsIgnoreCase(value)) macros.put(name, "true".equalsIgnoreCase(value) ? "1" : value);
-                    });
-                    props = IrisPropertiesPreprocessor.read(raw, macros);
+                    props = IrisPropertiesPreprocessor.read(raw, propertyMacros(options));
                     Map<String, String> next = new LinkedHashMap<>(defaults);
                     applyProfile(props, activeProfile, next, 0);
                     next.putAll(saved);
@@ -112,7 +108,45 @@ public final class IrisPackSettings {
         }
         IrisPackSettings base = new IrisPackSettings(props, Set.copyOf(report.dimensions().keySet()), activeProfile, Map.copyOf(options));
         return new IrisPackSettings(base.props, base.dimensionFolders, base.profile, base.options,
-            IrisCustomTextures.load(src, report.shadersRoot(), base));
+            IrisCustomTextures.load(src, report.shadersRoot(), base), readItemIds(src, report.shadersRoot(), options));
+    }
+
+    private static Map<String, String> propertyMacros(Map<String, String> options) {
+        Map<String, String> macros = IrisStandardMacros.rasterMacros();
+        macros.put("true", "1");
+        macros.put("false", "0");
+        options.forEach((name, value) -> {
+            if (!"false".equalsIgnoreCase(value)) macros.put(name, "true".equalsIgnoreCase(value) ? "1" : value);
+        });
+        return macros;
+    }
+
+    private static Map<String, Integer> readItemIds(PackSource src, String root, Map<String, String> options) throws IOException {
+        String entry = root + "item.properties";
+        if (!src.entries().contains(entry)) return Map.of();
+        String raw = new String(src.read(entry), StandardCharsets.UTF_8);
+        PackProperties properties = PackProperties.parse(raw);
+        if (properties.conditional()) {
+            try {
+                properties = IrisPropertiesPreprocessor.read(raw, propertyMacros(options));
+            } catch (SpirvCompiler.SpirvCompileException error) {
+                throw new PackScanException("Cannot preprocess item.properties: " + error.errorLog());
+            }
+        }
+        Map<String, Integer> ids = new LinkedHashMap<>();
+        for (String key : properties.keys()) {
+            if (!key.matches("item\\.[0-9]{1,5}")) continue;
+            int id = Integer.parseInt(key.substring("item.".length()));
+            for (String name : properties.all(key).getLast().split("\\s+")) {
+                if (name.isEmpty()) continue;
+                ids.put(name.contains(":") ? name : "minecraft:" + name, id);
+            }
+        }
+        return ids;
+    }
+
+    public Map<String, Integer> itemIds() {
+        return itemIds;
     }
 
     private static void applyProfile(PackProperties props, String name, Map<String, String> options, int depth) {

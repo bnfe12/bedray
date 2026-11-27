@@ -64,10 +64,15 @@ class IrisGeometrySourceTest {
     void avatarIndicesCanBeOmittedWithoutChangingTheShadowMesh() {
         int[] indices = {0, 1, 2, 3, 4, 5, 6, 7, 8};
         var captured = new IrisGeometrySource.Mesh(new float[9 * IrisGeometrySource.STRIDE_FLOATS], indices,
-            IrisGeometrySource.STRIDE_FLOATS);
+            IrisGeometrySource.STRIDE_FLOATS).withItemDraws(java.util.List.of(
+                new IrisGeometrySource.ItemDraw(0, 3, 90), new IrisGeometrySource.ItemDraw(3, 3, 91),
+                new IrisGeometrySource.ItemDraw(6, 3, 92)));
         var visible = IrisGeometrySource.withoutIndices(captured, 3, 3);
         assertArrayEquals(new int[]{0, 1, 2, 6, 7, 8}, visible.indices());
         assertArrayEquals(new int[]{0, 1, 2, 3, 4, 5, 6, 7, 8}, captured.indices());
+        assertEquals(java.util.List.of(new IrisGeometrySource.ItemDraw(0, 3, 90),
+            new IrisGeometrySource.ItemDraw(3, 3, 92)), visible.itemDraws());
+        assertEquals(3, captured.itemDraws().size());
     }
 
     @Test

@@ -381,7 +381,7 @@ public final class IrisRenderBridge {
             }
             EntityGeometryFrame entityFrame = RtEntityGeometryManager.getInstance().getCurrentFrame();
             Map<String, IrisGeometrySource.Mesh> meshes =
-                frameGeometry.build(camera.pos.x, camera.pos.y, camera.pos.z, entityFrame);
+                frameGeometry.build(camera.pos.x, camera.pos.y, camera.pos.z, entityFrame, host.activeSettings().itemIds());
             if (!IrisForwardExecutor.frameIsCoherent(full.passes(), meshes.keySet())) {
                 return RenderOutcome.SKIPPED;
             }

@@ -37,7 +37,8 @@ public final class IrisFrameGeometry {
         water = null;
     }
 
-    public Map<String, IrisGeometrySource.Mesh> build(double camX, double camY, double camZ, EntityGeometryFrame entityFrame) {
+    public Map<String, IrisGeometrySource.Mesh> build(double camX, double camY, double camZ, EntityGeometryFrame entityFrame,
+                                                     Map<String, Integer> itemIds) {
         long v = SectionGeometryRegistry.INSTANCE.version();
         boolean rebase = Math.abs(originX - camX) > 128 || Math.abs(originY - camY) > 128 || Math.abs(originZ - camZ) > 128;
         if (rebase) {
@@ -55,6 +56,16 @@ public final class IrisFrameGeometry {
         if (entityFrame != null && entityFrame.vertexData() != null && entityFrame.indexData() != null
             && entityFrame.totalVertices() > 0 && entityFrame.totalIndices() >= 3) {
             var entities = IrisGeometrySource.buildEntities(entityFrame.vertexData(), entityFrame.indexData());
+            if (!itemIds.isEmpty() && !entityFrame.itemDraws().isEmpty()) {
+                var draws = new ArrayList<IrisGeometrySource.ItemDraw>();
+                for (var draw : entityFrame.itemDraws()) {
+                    Integer itemId = itemIds.get(draw.itemKey().toString());
+                    if (itemId != null && itemId != 0) {
+                        draws.add(new IrisGeometrySource.ItemDraw(draw.firstIndex(), draw.indexCount(), itemId));
+                    }
+                }
+                entities = entities.withItemDraws(draws);
+            }
             var self = EntityCaptureManager.getInstance().selfAvatarIndices(entityFrame);
             if (self != null) {
                 // The hidden first-person avatar can cast a shadow without blocking the main camera.

@@ -1,6 +1,6 @@
 package io.github.andrexarlay.vulkancompat.shaderhost.iris;
 
-import static io.github.andrexarlay.vulkancompat.shaderhost.glsl.IrisGbGlslTranslator.MESH_TRANSLATION_BYTES;
+import static io.github.andrexarlay.vulkancompat.shaderhost.glsl.IrisGbGlslTranslator.DRAW_CONTEXT_BYTES;
 
 import io.github.andrexarlay.vulkancompat.rt.world.RtFailure;
 import io.github.andrexarlay.vulkancompat.rt.world.RtMemory;
@@ -101,6 +101,7 @@ public final class IrisForwardExecutor implements AutoCloseable {
     public static final int MAX_PASS_SETS = 64;
     public static final int SHADOW_SIZE = 2048;
     private static final int D32 = VK10.VK_FORMAT_D32_SFLOAT;
+    private static final int DRAW_STAGES = VK10.VK_SHADER_STAGE_VERTEX_BIT | VK10.VK_SHADER_STAGE_FRAGMENT_BIT;
     private static final int OPAQUE_DEPTH_BINDING = 17;
     private static final int PRE_HAND_DEPTH_BINDING = 18;
     private static final int STRIDE_BYTES = IrisGeometrySource.STRIDE_FLOATS * 4;
@@ -306,8 +307,7 @@ public final class IrisForwardExecutor implements AutoCloseable {
             descriptorSetLayout = p.get(0);
 
             var meshTranslation = VkPushConstantRange.calloc(1, stack);
-            meshTranslation.get(0).stageFlags(VK10.VK_SHADER_STAGE_VERTEX_BIT).offset(0)
-                .size(MESH_TRANSLATION_BYTES);
+            meshTranslation.get(0).stageFlags(DRAW_STAGES).offset(0).size(DRAW_CONTEXT_BYTES);
             VkPipelineLayoutCreateInfo pli = VkPipelineLayoutCreateInfo.calloc(stack).sType$Default()
                 .pSetLayouts(stack.longs(descriptorSetLayout)).pPushConstantRanges(meshTranslation);
             RtFailure.check(VK10.vkCreatePipelineLayout(device, pli, null, p), "iris_fwd_pipe_layout");
@@ -1082,12 +1082,23 @@ public final class IrisForwardExecutor implements AutoCloseable {
 
     private void drawMesh(VkCommandBuffer cmd, MemoryStack stack, GpuMesh mesh) {
         var source = mesh.source();
-        ByteBuffer translation = stack.malloc(MESH_TRANSLATION_BYTES);
-        translation.putFloat(0, source.x()).putFloat(4, source.y()).putFloat(8, source.z());
-        VK10.vkCmdPushConstants(cmd, pipelineLayout, VK10.VK_SHADER_STAGE_VERTEX_BIT, 0, translation);
+        ByteBuffer context = stack.malloc(DRAW_CONTEXT_BYTES);
+        context.putFloat(0, source.x()).putFloat(4, source.y()).putFloat(8, source.z());
         VK10.vkCmdBindVertexBuffers(cmd, 0, stack.longs(mesh.vertices().handle), stack.longs(0L));
         VK10.vkCmdBindIndexBuffer(cmd, mesh.indices().handle, 0, VK10.VK_INDEX_TYPE_UINT32);
-        VK10.vkCmdDrawIndexed(cmd, source.indices().length, 1, 0, 0, 0);
+        int first = 0;
+        for (var item : source.itemDraws()) {
+            if (item.first() > first) drawRange(cmd, context, first, item.first() - first, 0);
+            drawRange(cmd, context, item.first(), item.count(), item.itemId());
+            first = item.first() + item.count();
+        }
+        if (first < source.indices().length) drawRange(cmd, context, first, source.indices().length - first, 0);
+    }
+
+    private void drawRange(VkCommandBuffer cmd, ByteBuffer context, int first, int count, int itemId) {
+        context.putInt(12, itemId);
+        VK10.vkCmdPushConstants(cmd, pipelineLayout, DRAW_STAGES, 0, context);
+        VK10.vkCmdDrawIndexed(cmd, count, 1, first, 0, 0);
     }
 
     private void recordShadow(VkCommandBuffer cmd, MemoryStack stack, IrisPassGraph.FullPass pass, long pipe,

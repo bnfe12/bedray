@@ -110,7 +110,7 @@ class IrisFrameGeometryTest {
         int[] idx = new int[] {0, 0, 0};
         EntityGeometryFrame frame = new EntityGeometryFrame(1L, List.of(), 1, 3, 0L, verts, idx);
         IrisFrameGeometry geom = new IrisFrameGeometry();
-        Map<String, IrisGeometrySource.Mesh> out = geom.build(0.0, 0.0, 0.0, frame);
+        Map<String, IrisGeometrySource.Mesh> out = geom.build(0.0, 0.0, 0.0, frame, Map.of());
         assertTrue(out.containsKey("entities"), "captured entity frame must produce an entities mesh");
         IrisGeometrySource.Mesh entities = out.get("entities");
         assertEquals(IrisGeometrySource.STRIDE_FLOATS, entities.strideFloats());

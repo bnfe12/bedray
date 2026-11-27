@@ -1,6 +1,7 @@
 package io.github.andrexarlay.vulkancompat.rt.entity;
 
 import org.joml.Matrix4f;
+import net.minecraft.resources.Identifier;
 
 import java.util.ArrayList;
 import java.util.Collections;
@@ -19,11 +20,22 @@ public record EntityGeometryFrame(
     int[] indexData,
     float[] uvData,
     int[] colorData,
-    int[] lightData
+    int[] lightData,
+    List<ItemDraw> itemDraws
 ) {
     public EntityGeometryFrame {
         entities = entities != null ? List.copyOf(entities) : List.of();
+        itemDraws = List.copyOf(itemDraws);
     }
+
+    public EntityGeometryFrame(long frameId, List<CapturedEntity> entities, int totalVertices, int totalIndices,
+                               long geometryGeneration, float[] vertexData, int[] indexData,
+                               float[] uvData, int[] colorData, int[] lightData) {
+        this(frameId, entities, totalVertices, totalIndices, geometryGeneration, vertexData, indexData, uvData,
+            colorData, lightData, List.of());
+    }
+
+    public record ItemDraw(int firstIndex, int indexCount, Identifier itemKey) {}
 
     public EntityGeometryFrame(long frameId, List<CapturedEntity> entities, int totalVertices, int totalIndices, long geometryGeneration) {
         this(frameId, entities, totalVertices, totalIndices, geometryGeneration, null, null, null, null, null);
