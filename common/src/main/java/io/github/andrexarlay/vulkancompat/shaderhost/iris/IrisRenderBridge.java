@@ -90,6 +90,7 @@ public final class IrisRenderBridge {
     }
 
     private static void teardownForward() {
+        frameGeometry.clear();
         if (forwardExecutor != null) {
             try {
                 if (forwardOwner != null) forwardOwner.createCommandEncoder().submit();

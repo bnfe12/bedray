@@ -30,6 +30,13 @@ public final class IrisFrameGeometry {
     private IrisGeometrySource.Mesh terrain;
     private IrisGeometrySource.Mesh water;
 
+    void clear() {
+        version = -1;
+        sections.clear();
+        terrain = null;
+        water = null;
+    }
+
     public Map<String, IrisGeometrySource.Mesh> build(double camX, double camY, double camZ, EntityGeometryFrame entityFrame) {
         long v = SectionGeometryRegistry.INSTANCE.version();
         boolean rebase = Math.abs(originX - camX) > 128 || Math.abs(originY - camY) > 128 || Math.abs(originZ - camZ) > 128;
