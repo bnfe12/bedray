@@ -217,8 +217,8 @@ public final class IrisGbGlslTranslator {
                             unsupported.add("vertex attribute " + type + " " + name + " in fragment stage");
                             break;
                         }
-                        IrisAttributes.Attr a = IrisAttributes.LOCATIONS.get(name);
-                        if (a == null || !a.type().equals(type)) {
+                        IrisAttributes.Attr a = IrisAttributes.forDeclaration(name, type);
+                        if (a == null) {
                             unsupported.add("vertex attribute " + type + " " + name);
                         } else if (fullscreen) {
                             if (name.equals("vaPosition")) {
@@ -235,8 +235,8 @@ public final class IrisGbGlslTranslator {
                     }
                     case "in", "varying" -> {
                         if (stage == IrisGlslTranslator.Stage.VERTEX && storage.equals("in")) {
-                            IrisAttributes.Attr a = IrisAttributes.LOCATIONS.get(name);
-                            if (a != null && a.type().equals(type) && !fullscreen) {
+                            IrisAttributes.Attr a = IrisAttributes.forDeclaration(name, type);
+                            if (a != null && !fullscreen) {
                                 declaredAttrs.add(name);
                                 repl.append(declareAttribute(name, a));
                             } else if (fullscreen && name.equals("vaPosition") && type.equals("vec3")) {
@@ -295,6 +295,7 @@ public final class IrisGbGlslTranslator {
         code = code.replaceAll("\\btexture2DGradARB\\b", "textureGrad").replaceAll("\\btexture2DLodARB\\b", "textureLod");
         code = code.replaceAll("\\btexture2DLod\\b", "textureLod").replaceAll("\\btexture2D\\b", "texture");
         code = code.replaceAll("\\btexture3D\\b", "texture");
+        code = code.replaceAll("\\btexelFetch2D(?=\\s*\\()", "texelFetch");
         code = wrapShadowCalls(code);
         code = code.replaceAll("\\bgl_VertexID\\b", "gl_VertexIndex").replaceAll("\\bgl_InstanceID\\b", "gl_InstanceIndex");
 

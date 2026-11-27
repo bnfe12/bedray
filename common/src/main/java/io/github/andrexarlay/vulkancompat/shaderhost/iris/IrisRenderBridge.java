@@ -510,6 +510,16 @@ public final class IrisRenderBridge {
 
         Minecraft mc = Minecraft.getInstance();
         float partialTick = mc.getDeltaTracker().getGameTimeDeltaPartialTick(false);
+        var entity = mc.getCameraEntity();
+        if (entity != null) {
+            var eye = entity.getEyePosition(partialTick);
+            uniforms.put("eyePosition", new float[] {(float) eye.x, (float) eye.y, (float) eye.z});
+            uniforms.put("relativeEyePosition", new float[] {
+                (float) (irisCamera.x() - eye.x), (float) (irisCamera.y() - eye.y), (float) (irisCamera.z() - eye.z)
+            });
+        } else {
+            uniforms.put("eyePosition", new float[] {camX, camY, camZ});
+        }
         float cloudHeight = mc.gameRenderer.mainCamera().attributeProbe().getValue(
             net.minecraft.world.attribute.EnvironmentAttributes.CLOUD_HEIGHT, partialTick);
         uniforms.put("cloudHeight", new float[] {cloudHeight});

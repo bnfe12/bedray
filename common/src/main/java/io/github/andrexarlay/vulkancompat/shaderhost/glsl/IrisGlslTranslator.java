@@ -247,6 +247,7 @@ public final class IrisGlslTranslator {
 
         String code = body.toString();
         code = code.replaceAll("\\btexture2DLod\\b", "textureLod").replaceAll("\\btexture2D\\b", "texture");
+        code = code.replaceAll("\\btexelFetch2D(?=\\s*\\()", "texelFetch");
         code = code.replaceAll("\\bgl_VertexID\\b", "gl_VertexIndex").replaceAll("\\bgl_InstanceID\\b", "gl_InstanceIndex");
         code = code.replaceAll("\\bftransform\\s*\\(\\s*\\)", "(vkb_ortho * vec4(vkb_corner(), 0.0, 1.0))");
         code = code.replaceAll("\\bgl_Vertex\\b", "vec4(vkb_corner(), 0.0, 1.0)");

@@ -158,6 +158,7 @@ public final class IrisUniforms {
         u.put("fogStart", "float");
         u.put("fogEnd", "float");
         u.put("isElytraFlying", "bool");
+        u.put("eyePosition", "vec3");
         UBO = java.util.Collections.unmodifiableMap(u);
         UBO_LAYOUT = IrisUniformBlock.layout(UBO);
 

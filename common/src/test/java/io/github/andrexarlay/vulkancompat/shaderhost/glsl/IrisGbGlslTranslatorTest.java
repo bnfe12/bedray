@@ -41,6 +41,32 @@ class IrisGbGlslTranslatorTest {
     }
 
     @Test
+    void legacyMidTexCoordWidthAndTexelFetchCompile() throws SpirvCompiler.SpirvCompileException {
+        String vertex = """
+            #version 120
+            attribute vec2 mc_midTexCoord;
+            varying vec2 uv;
+            void main() { uv = mc_midTexCoord; gl_Position = ftransform(); }
+            """;
+        String fragment = """
+            #version 120
+            uniform sampler2D colortex0;
+            uniform vec3 eyePosition;
+            varying vec2 uv;
+            void main() { gl_FragColor = texelFetch2D(colortex0, ivec2(uv), 0) + vec4(eyePosition, 0.0); }
+            """;
+        var varyings = new LinkedHashMap<String, Integer>();
+        var v = IrisGbGlslTranslator.translate(vertex, IrisGlslTranslator.Stage.VERTEX, varyings, "gbuffers_textured.vsh");
+        var f = IrisGbGlslTranslator.translate(fragment, IrisGlslTranslator.Stage.FRAGMENT, varyings, "gbuffers_textured.fsh");
+        assertTrue(v.unsupported().isEmpty(), v.unsupported().toString());
+        assertTrue(f.unsupported().isEmpty(), f.unsupported().toString());
+        assertTrue(v.source().contains("layout(location = 7) in vec2 mc_midTexCoord"));
+        assertEquals("vec3", f.uboUsed().get("eyePosition"));
+        assertTrue(SpirvCompiler.isValidSpirv(SpirvCompiler.compile(v.source(), IrisGlslTranslator.Stage.VERTEX, "gbuffers_textured.vsh")));
+        assertTrue(SpirvCompiler.isValidSpirv(SpirvCompiler.compile(f.source(), IrisGlslTranslator.Stage.FRAGMENT, "gbuffers_textured.fsh")));
+    }
+
+    @Test
     void fragmentMultipleDrawBuffersAndSamplers() {
         String fs = """
             #version 120
