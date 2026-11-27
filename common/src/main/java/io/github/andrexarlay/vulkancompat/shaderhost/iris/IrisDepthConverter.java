@@ -10,8 +10,8 @@ import io.github.andrexarlay.vulkancompat.rtx.upscaler.VkBarriers;
 import org.joml.Matrix4f;
 import io.github.andrexarlay.vulkancompat.rtx.frame.WorldFrame;
 import org.lwjgl.system.MemoryStack;
+import org.lwjgl.system.MemoryUtil;
 import org.lwjgl.vulkan.*;
-import java.nio.ByteBuffer;
 import java.nio.ByteOrder;
 import java.util.Arrays;
 import static org.lwjgl.vulkan.VK10.*;
@@ -84,8 +84,14 @@ final class IrisDepthConverter implements AutoCloseable {
             requireManifest(pass.manifest());
             String blocker = SlangPassDriverGate.blocker("iris_depth", pass.spirv());
             if (blocker != null) throw new IllegalStateException(blocker);
-            var bytecode = ByteBuffer.wrap(pass.spirv()).order(ByteOrder.nativeOrder());
-            check(vkCreateShaderModule(device,VkShaderModuleCreateInfo.calloc(stack).sType$Default().pCode(bytecode),null,handle));
+            var bytecode = MemoryUtil.memAlloc(pass.spirv().length);
+            try {
+                bytecode.put(pass.spirv()).flip();
+                var moduleInfo = VkShaderModuleCreateInfo.calloc(stack).sType$Default().pCode(bytecode);
+                check(vkCreateShaderModule(device, moduleInfo, null, handle));
+            } finally {
+                MemoryUtil.memFree(bytecode);
+            }
             long shader=handle.get(0);
             try {
                 var info=VkComputePipelineCreateInfo.calloc(1,stack);info.get(0).sType$Default().layout(pipelineLayout);
