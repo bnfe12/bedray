@@ -29,6 +29,23 @@ class IrisExpressionUniformsTest {
     }
 
     @Test
+    void resolvesTypedExpressionsAndCameraMatrixComponents() {
+        IrisExpressionUniforms uniforms = settings("""
+            uniform.float.projected = gbufferProjection.1.2
+            uniform.int.phase = fmod(frameCounter, 8)
+            uniform.vec2.jitter = vec2(projected, if(0, 100, 1, phase, 200))
+            """);
+        double[] projection = new double[16];
+        projection[6] = 5.0;
+        Map<String, float[]> values = uniforms.evaluate(Map.of(
+            "projectionMatrix", projection, "frameCounter", new double[] {-9.0}), 0.016);
+        assertArrayEquals(new float[] {5.0f}, values.get("projected"));
+        assertArrayEquals(new float[] {7.0f}, values.get("phase"));
+        assertArrayEquals(new float[] {5.0f, 7.0f}, values.get("jitter"));
+        assertDoesNotThrow(() -> uniforms.evaluate(Map.of(), 0.016));
+    }
+
+    @Test
     void unsupportedFunctionStillNamed() {
         assertThrows(IrisUniformBlock.Expr.Unsupported.class,
             () -> IrisUniformBlock.Expr.eval("texture(noise, uv)", Map.of()));

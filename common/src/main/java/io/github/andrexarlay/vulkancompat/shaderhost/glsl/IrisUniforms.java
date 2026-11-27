@@ -102,6 +102,14 @@ public final class IrisUniforms {
     public static final java.util.Set<String> CONSTANT_MATRICES = java.util.Set.of("modelViewMatrix", "projectionMatrix",
         "modelViewMatrixInverse", "projectionMatrixInverse", "textureMatrix");
 
+    static final Map<String, String> GBUFFER_ALIASES = Map.of(
+        "gbufferModelView", "modelViewMatrix",
+        "gbufferProjection", "projectionMatrix",
+        "gbufferModelViewInverse", "modelViewMatrixInverse",
+        "gbufferProjectionInverse", "projectionMatrixInverse",
+        "gbufferPreviousModelView", "previousModelViewMatrix",
+        "gbufferPreviousProjection", "previousProjectionMatrix");
+
     /**
      * Raster-core UBO catalog: name -> canonical GLSL type, in layout order. Every gbuffers/shadow/deferred/composite/final
      * program shares these FIXED std140 offsets ({@link #UBO_LAYOUT}); a program emits only the members it uses, so any

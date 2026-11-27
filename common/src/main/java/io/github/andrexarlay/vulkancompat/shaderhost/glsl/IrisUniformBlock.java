@@ -2,6 +2,7 @@ package io.github.andrexarlay.vulkancompat.shaderhost.glsl;
 
 import java.nio.ByteBuffer;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -125,9 +126,37 @@ public final class IrisUniformBlock {
         public static double eval(String expr, Resolver resolver, Smooth smooth) {
             Expr e = new Expr(expr, resolver, smooth);
             double v = e.or();
-            e.ws();
-            if (e.pos != e.src.length()) throw new Unsupported("trailing:" + e.src.substring(e.pos));
+            e.requireEnd();
             return v;
+        }
+
+        static double[] evalVector(String expr, String type, int width, Resolver resolver, Smooth smooth) {
+            String trimmed = expr.strip();
+            if (trimmed.matches("[A-Za-z_]\\w*")) {
+                double[] value = resolver.resolve(trimmed);
+                if (value.length == width) return value;
+                throw new Unsupported(type + " value: " + trimmed);
+            }
+            Expr e = new Expr(trimmed, resolver, smooth);
+            if (!e.consume(type) || !e.consume("(")) throw new Unsupported(type + " constructor");
+            double[] result = new double[width];
+            result[0] = e.or();
+            if (e.consume(")")) {
+                Arrays.fill(result, result[0]);
+            } else {
+                for (int i = 1; i < width; i++) {
+                    if (!e.consume(",")) throw new Unsupported(type + " constructor component " + i);
+                    result[i] = e.or();
+                }
+                if (!e.consume(")")) throw new Unsupported(type + " constructor closing parenthesis");
+            }
+            e.requireEnd();
+            return result;
+        }
+
+        private void requireEnd() {
+            ws();
+            if (pos != src.length()) throw new Unsupported("trailing:" + src.substring(pos));
         }
 
         private void ws() {
@@ -258,27 +287,37 @@ public final class IrisUniformBlock {
                 }
                 double[] vec = resolver.resolve(name);
                 if (consume(".")) {
-                    int k = pos;
-                    while (k < src.length() && "xyzwrgba".indexOf(src.charAt(k)) >= 0) k++;
-                    String sw = src.substring(pos, k);
-                    pos = k;
-                    if (sw.length() == 1) {
-                        return vec[swizzleIndex(sw.charAt(0)) % Math.max(1, vec.length)];
+                    int component = readComponent();
+                    if (vec.length == 9 || vec.length == 16) {
+                        int width = vec.length == 16 ? 4 : 3;
+                        if (!consume(".")) throw new Unsupported("matrix component: " + name);
+                        int row = readComponent();
+                        if (component >= width || row >= width) throw new Unsupported("matrix component: " + name);
+                        return vec[component * width + row];
                     }
-                    return vec[swizzleIndex(sw.charAt(0)) % Math.max(1, vec.length)];
+                    return vec.length == 0 ? 0 : vec[component % vec.length];
                 }
                 return vec.length == 0 ? 0 : vec[0];
             }
             throw new Unsupported("char:" + c);
         }
 
-        private static int swizzleIndex(char c) {
+        private int readComponent() {
+            char c = peek();
+            if (c >= '0' && c <= '3') {
+                pos++;
+                return c - '0';
+            }
+            if ("xyzwrgba".indexOf(c) < 0) throw new Unsupported("component selector: " + c);
+            do {
+                pos++;
+            } while (pos < src.length() && "xyzwrgba".indexOf(src.charAt(pos)) >= 0);
             return switch (c) {
                 case 'x', 'r' -> 0;
                 case 'y', 'g' -> 1;
                 case 'z', 'b' -> 2;
                 case 'w', 'a' -> 3;
-                default -> 0;
+                default -> throw new AssertionError(c);
             };
         }
 
@@ -303,6 +342,7 @@ public final class IrisUniformBlock {
                 case "max" -> Math.max(x, y);
                 case "pow" -> Math.pow(x, y);
                 case "mod" -> x % y;
+                case "fmod" -> x - Math.floor(x / y) * y;
                 case "step" -> x <= y ? 1 : 0;
                 case "clamp" -> Math.min(Math.max(x, y), z);
                 case "mix" -> x * (1 - z) + y * z;
@@ -310,7 +350,13 @@ public final class IrisUniformBlock {
                     double t = Math.min(Math.max((z - x) / (y - x), 0), 1);
                     yield t * t * (3 - 2 * t);
                 }
-                case "if" -> x != 0 ? y : z;
+                case "if" -> {
+                    if (a.size() < 3 || a.size() % 2 == 0) throw new Unsupported("if argument count");
+                    for (int i = 0; i < a.size() - 1; i += 2) {
+                        if (a.get(i) != 0) yield a.get(i + 1);
+                    }
+                    yield a.getLast();
+                }
                 case "in" -> {
                     for (int i = 1; i < a.size(); i++) {
                         if (a.get(i) == x) yield 1;

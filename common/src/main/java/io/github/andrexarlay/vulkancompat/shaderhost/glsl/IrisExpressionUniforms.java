@@ -42,10 +42,12 @@ public final class IrisExpressionUniforms {
         Map<String, double[]> ctx = new LinkedHashMap<>(context);
         ctx.putIfAbsent("biome", new double[] {1});
         Map<String, float[]> out = new LinkedHashMap<>();
-        for (Map.Entry<String, String> e : catalog.entrySet()) {
+        for (String name : catalog.keySet()) {
             Resolver r = new Resolver(ctx, frameTime, new HashSet<>());
-            double v = r.evalName(e.getKey());
-            out.put(e.getKey(), new float[] {(float) v});
+            double[] value = r.resolve(name);
+            float[] floats = new float[value.length];
+            for (int i = 0; i < value.length; i++) floats[i] = (float) value[i];
+            out.put(name, floats);
         }
         return out;
     }
@@ -61,14 +63,10 @@ public final class IrisExpressionUniforms {
             this.visiting = visiting;
         }
 
-        double evalName(String name) {
-            double[] v = resolve(name);
-            return v.length == 0 ? 0 : v[0];
-        }
-
         @Override
         public double[] resolve(String name) {
-            double[] direct = ctx.get(name);
+            String canonical = IrisUniforms.GBUFFER_ALIASES.getOrDefault(name, name);
+            double[] direct = ctx.get(canonical);
             if (direct != null) {
                 return direct;
             }
@@ -84,11 +82,16 @@ public final class IrisExpressionUniforms {
                 return new double[] {0};
             }
             try {
-                String expr = settings.uniformExpr(name);
+                String type = catalog.getOrDefault(name, "float");
+                String expr = settings.uniformExpr(name, type);
                 if (expr == null) {
                     expr = settings.variableExpr(name);
                 }
                 if (expr != null) {
+                    if (type.contains("vec")) {
+                        int width = type.charAt(type.length() - 1) - '0';
+                        return IrisUniformBlock.Expr.evalVector(expr, type, width, this, this::smooth);
+                    }
                     double v = IrisUniformBlock.Expr.eval(expr, this, this::smooth);
                     return new double[] {v};
                 }
@@ -96,6 +99,8 @@ public final class IrisExpressionUniforms {
                 if (opt != null) {
                     return new double[] {parseOption(opt)};
                 }
+                // The preflight context omits live matrices. Retain their shape to check component selectors.
+                if ("mat4".equals(IrisUniforms.UBO.get(canonical))) return new double[16];
                 return new double[] {0};
             } finally {
                 visiting.remove(name);

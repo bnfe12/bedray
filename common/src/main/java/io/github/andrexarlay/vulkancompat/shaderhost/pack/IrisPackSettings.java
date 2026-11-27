@@ -323,7 +323,11 @@ public final class IrisPackSettings {
     }
 
     public String uniformExpr(String name) {
-        List<String> v = props.all("uniform.float." + name);
+        return uniformExpr(name, "float");
+    }
+
+    public String uniformExpr(String name, String type) {
+        List<String> v = props.all("uniform." + type + "." + name);
         if (!v.isEmpty()) return v.get(v.size() - 1);
         v = props.all("uniform." + name);
         return v.isEmpty() ? null : v.get(v.size() - 1);

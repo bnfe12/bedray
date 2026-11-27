@@ -58,15 +58,6 @@ public final class IrisGbGlslTranslator {
         "gl_SecondaryColor", "gl_TexCoord", "imageLoad", "imageStore",
         "gl_ModelViewMatrixInverse", "gl_ProjectionMatrixInverse", "gl_ModelViewProjectionMatrixInverse");
 
-    /** OptiFine/Iris gbuffer matrix aliases -> the canonical UBO members the host fills. */
-    private static final Map<String, String> GBUFFER_ALIASES = Map.of(
-        "gbufferModelView", "modelViewMatrix",
-        "gbufferProjection", "projectionMatrix",
-        "gbufferModelViewInverse", "modelViewMatrixInverse",
-        "gbufferProjectionInverse", "projectionMatrixInverse",
-        "gbufferPreviousModelView", "previousModelViewMatrix",
-        "gbufferPreviousProjection", "previousProjectionMatrix");
-
     private static final IrisUniformBlock.Layout NO_EXPR = IrisUniformBlock.layout(Map.of());
 
     private IrisGbGlslTranslator() {}
@@ -143,7 +134,7 @@ public final class IrisGbGlslTranslator {
         boolean usesVaUV0 = false;
         boolean usesItemId = false;
         String uncommented = IrisGlslTranslator.stripCommentsPreservingLines(expanded);
-        for (Map.Entry<String, String> e : GBUFFER_ALIASES.entrySet()) {
+        for (Map.Entry<String, String> e : IrisUniforms.GBUFFER_ALIASES.entrySet()) {
             uncommented = uncommented.replaceAll("\\b" + e.getKey() + "\\b", e.getValue());
         }
         StringBuilder body = new StringBuilder();
