@@ -687,6 +687,16 @@ public final class IrisForwardExecutor implements AutoCloseable {
         for (int i = 0; i < passes.size(); i++) {
             try (MemoryStack stack = MemoryStack.stackPush()) {
                 IrisPassGraph.FullPass pass = passes.get(i);
+                boolean geometryPass = !pass.fullscreen() && pass.family() != ProgramName.Family.SHADOW;
+                GpuMesh geometry = geometryPass ? gpuMeshes.get(meshKey(pass.name())) : null;
+                if (geometryPass && geometry == null) {
+                    if (loggedSkips.add(pass.name())) {
+                        LOGGER.info("[VKB-IRIS] skip {}: no geometry source this frame", pass.name());
+                    }
+                    if (inspect == null || !pass.name().equals(inspect.pass())) continue;
+                    if (inspect.target() >= 0 && inspect.target() < colortex.length) inspectTarget(cmd, stack, in, inspect.target());
+                    break;
+                }
                 fillUbo(slot, i, pass, baseUniforms, extra);
                 Set<Integer> mipmapped = targets.mipmapped(pass.name());
                 for (int target : mipmapped) {
@@ -701,7 +711,7 @@ public final class IrisForwardExecutor implements AutoCloseable {
                 if (pass.family() == ProgramName.Family.SHADOW) {
                     recordShadow(cmd, stack, pass, pipe, slot, i, gpuMeshes);
                 } else if (!pass.fullscreen()) {
-                    recordGeometry(cmd, stack, pass, pipe, slot, i, gpuMeshes);
+                    recordGeometry(cmd, stack, pass, pipe, slot, i, geometry);
                 } else {
                     recordFullscreen(cmd, stack, pass, pipe, slot, i, in);
                 }
@@ -1073,14 +1083,7 @@ public final class IrisForwardExecutor implements AutoCloseable {
     }
 
     private void recordGeometry(VkCommandBuffer cmd, MemoryStack stack, IrisPassGraph.FullPass pass, long pipe,
-                                int slot, int passIdx, Map<String, GpuMesh> meshes) {
-        GpuMesh mesh = meshes.get(meshKey(pass.name()));
-        if (mesh == null) {
-            if (loggedSkips.add(pass.name())) {
-                LOGGER.info("[VKB-IRIS] skip {}: no geometry source this frame", pass.name());
-            }
-            return;
-        }
+                                int slot, int passIdx, GpuMesh mesh) {
         setViewport(stack, cmd, targets.width(), targets.height());
         bindPass(cmd, stack, pass, pipe, slot, passIdx);
         List<Integer> dbs = pass.drawBuffers();
