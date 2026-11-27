@@ -1,6 +1,7 @@
 package io.github.andrexarlay.vulkancompat.mixin.framegen;
 
 import io.github.andrexarlay.vulkancompat.rtx.WorldTargetManager;
+import io.github.andrexarlay.vulkancompat.rtx.config.SamplerBiasSync;
 import io.github.andrexarlay.vulkancompat.rtx.framegen.FrameGenRuntime;
 import io.github.andrexarlay.vulkancompat.rtx.framegen.StreamlineBootstrap;
 import io.github.andrexarlay.vulkancompat.rtx.raytracing.VulkanCapabilityChecker;
@@ -28,6 +29,7 @@ public abstract class MixinVulkanDeviceFrameGen {
         io.github.andrexarlay.vulkancompat.rtx.debug.PerfMonitor.onDeviceClose(device.vkDevice());
         FrameGenRuntime.onDeviceClose();
         if (VulkanCapabilityChecker.getVulkanDevice() == device) {
+            SamplerBiasSync.onDeviceClose();
             try {
                 WorldTargetManager.destroyTargetsForShutdown();
             } catch (RuntimeException | LinkageError failure) {

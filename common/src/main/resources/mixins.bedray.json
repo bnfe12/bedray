@@ -25,6 +25,7 @@
     "rtx.MixinSkyRendererAccessor",
     "rtx.MixinTextureAtlasAccessor",
     "rtx.MixinVulkanGpuSampler",
+    "rtx.MixinSamplerCacheAccessor",
     "gui.MixinBedraySettingsShortcut",
     "rtx.MixinOptions",
     "rtx.MixinMinecraft",
