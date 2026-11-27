@@ -65,6 +65,8 @@ public final class IrisRenderBridge {
     private static VulkanDevice forwardOwner;
     private static String forwardPackName;
     private static IrisPassGraph.FullResult forwardGraph;
+    private record ForwardCamera(WorldFrame.Stamp stamp, WorldFrame.Camera camera, int width, int height) {}
+    private static ForwardCamera forwardCamera;
     private static final IrisFrameGeometry frameGeometry = new IrisFrameGeometry();
     private static boolean lightmapFallbackLogged;
 
@@ -91,6 +93,7 @@ public final class IrisRenderBridge {
 
     private static void teardownForward() {
         frameGeometry.clear();
+        forwardCamera = null;
         if (forwardExecutor != null) {
             try {
                 if (forwardOwner != null) forwardOwner.createCommandEncoder().submit();
@@ -388,9 +391,16 @@ public final class IrisRenderBridge {
             }
             IrisWorldUniforms.Sample sample = IrisWorldCapture.capture(camera).sample();
             if (sample == null) return RenderOutcome.SKIPPED;
+            WorldFrame.Stamp stamp = WorldFrames.stampOrNull();
+            var history = forwardCamera;
+            WorldFrame.Camera previousCamera = history != null && history.width() == width && history.height() == height
+                && WorldFrames.continuousCamera(history.stamp(), history.camera(), stamp, rasterCamera)
+                ? history.camera() : rasterCamera;
             IrisForwardExecutor.FrameInputs in = buildForwardInputs(exec, sample, meshes, engineColorImage, engineColorView,
-                depthView, width, height, rasterCamera, frameTimeCounter, frameCounter, frameTime);
-            return exec.record(cmd, in) ? RenderOutcome.RECORDED : RenderOutcome.FAILED;
+                depthView, width, height, rasterCamera, previousCamera, frameTimeCounter, frameCounter, frameTime);
+            if (!exec.record(cmd, in)) return RenderOutcome.FAILED;
+            forwardCamera = new ForwardCamera(stamp, rasterCamera, width, height);
+            return RenderOutcome.RECORDED;
         } catch (Throwable t) {
             LOGGER.error("[IrisRenderBridge] Exception during IrisForwardExecutor.record\n{}", LogPaths.stack(t));
             return RenderOutcome.FAILED;
@@ -428,6 +438,7 @@ public final class IrisRenderBridge {
             if (forwardGraph != null && forwardOwner != null) forwardOwner.createCommandEncoder().submit();
             forwardExecutor.setGraph(full);
             forwardGraph = full;
+            forwardCamera = null;
         }
         return forwardExecutor;
     }
@@ -435,7 +446,7 @@ public final class IrisRenderBridge {
     private static IrisForwardExecutor.FrameInputs buildForwardInputs(
         IrisForwardExecutor executor, IrisWorldUniforms.Sample sample, Map<String, IrisGeometrySource.Mesh> meshes,
         long engineColorImage, long engineColorView, long depthView, int width, int height,
-        WorldFrame.Camera irisCamera, float frameTimeCounter, int frameCounter, float frameTime
+        WorldFrame.Camera irisCamera, WorldFrame.Camera previousCamera, float frameTimeCounter, int frameCounter, float frameTime
     ) {
         var view = irisCamera.modelView();
         float[] modelView = view.get(new float[16]);
@@ -449,7 +460,9 @@ public final class IrisRenderBridge {
         float camY = (float) irisCamera.y();
         float camZ = (float) irisCamera.z();
         uniforms.put("cameraPosition", new float[] {camX, camY, camZ});
-        uniforms.put("previousCameraPosition", new float[] {camX, camY, camZ});
+        uniforms.put("previousCameraPosition", new float[] {(float) previousCamera.x(), (float) previousCamera.y(), (float) previousCamera.z()});
+        uniforms.put("previousModelViewMatrix", previousCamera.modelView().get(new float[16]));
+        uniforms.put("previousProjectionMatrix", previousCamera.projection().get(new float[16]));
 
         Minecraft mc = Minecraft.getInstance();
         float partialTick = mc.getDeltaTracker().getGameTimeDeltaPartialTick(false);

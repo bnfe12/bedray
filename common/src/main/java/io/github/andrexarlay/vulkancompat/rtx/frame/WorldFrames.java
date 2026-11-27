@@ -39,18 +39,27 @@ public final class WorldFrames {
         if (!isCurrent(value.stamp())) throw new IllegalArgumentException("Stale world frame");
         if (current != null) throw new IllegalStateException("World frame was already published");
         var color = value.color();
-        if (last != null && last.stamp().worldEpoch() == epoch && last.stamp().frameNumber() == frame - 1
+        if (last != null && continuousCamera(last.stamp(), last.camera(), value.stamp(), value.camera())
             && last.renderer() == value.renderer() && last.device() == value.deviceIdentity()
             && last.width() == color.width() && last.height() == color.height() && last.format() == color.format()
-            && last.origin() == color.origin() && last.camera() != null && value.camera() != null) {
-            var a = last.camera(); var b = value.camera();
-            double dx = a.x()-b.x(), dy = a.y()-b.y(), dz = a.z()-b.z();
-            // A teleport/camera cut starts a new history. Matrices for normal motion/FOV changes remain valid.
-            if (dx*dx + dy*dy + dz*dz <= 64.0*64.0) previous = a;
+            && last.origin() == color.origin()) {
+            previous = last.camera();
         }
         current = value;
         last = new Metadata(value.stamp(), value.renderer(), value.deviceIdentity(), color.width(), color.height(),
             color.format(), color.origin(), value.camera());
+    }
+
+    /** A teleport or skipped frame starts new history. Continuous motion and FOV changes retain their matrices. */
+    public static boolean continuousCamera(WorldFrame.Stamp previousStamp, WorldFrame.Camera previousCamera,
+                                           WorldFrame.Stamp stamp, WorldFrame.Camera camera) {
+        if (previousStamp == null || stamp == null || previousCamera == null || camera == null
+            || previousStamp.worldEpoch() != stamp.worldEpoch()
+            || previousStamp.frameNumber() != stamp.frameNumber() - 1) return false;
+        double dx = previousCamera.x() - camera.x();
+        double dy = previousCamera.y() - camera.y();
+        double dz = previousCamera.z() - camera.z();
+        return dx * dx + dy * dy + dz * dz <= 64.0 * 64.0;
     }
 
     public static WorldFrame.Camera previousCamera(WorldFrame value) {
