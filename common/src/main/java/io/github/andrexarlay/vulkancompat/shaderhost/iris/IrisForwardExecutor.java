@@ -101,6 +101,8 @@ public final class IrisForwardExecutor implements AutoCloseable {
     public static final int MAX_PASS_SETS = 64;
     public static final int SHADOW_SIZE = 2048;
     private static final int D32 = VK10.VK_FORMAT_D32_SFLOAT;
+    private static final float[] SKY_STAGE = {IrisStandardMacros.RENDER_STAGES.indexOf("SKY")};
+    private static final float[] NO_RENDER_STAGE = {0f};
     private static final int DRAW_STAGES = VK10.VK_SHADER_STAGE_VERTEX_BIT | VK10.VK_SHADER_STAGE_FRAGMENT_BIT;
     private static final int OPAQUE_DEPTH_BINDING = 17;
     private static final int PRE_HAND_DEPTH_BINDING = 18;
@@ -429,8 +431,9 @@ public final class IrisForwardExecutor implements AutoCloseable {
                 .rasterizationSamples(VK10.VK_SAMPLE_COUNT_1_BIT).sampleShadingEnable(false);
 
             boolean geometry = !pass.fullscreen();
+            boolean worldDepth = geometry && !pass.name().equals("gbuffers_skybasic");
             VkPipelineDepthStencilStateCreateInfo ds = VkPipelineDepthStencilStateCreateInfo.calloc(stack).sType$Default()
-                .depthTestEnable(geometry).depthWriteEnable(geometry)
+                .depthTestEnable(worldDepth).depthWriteEnable(worldDepth)
                 .depthCompareOp(VK10.VK_COMPARE_OP_LESS_OR_EQUAL).stencilTestEnable(false);
 
             List<Integer> dbs = pass.drawBuffers();
@@ -715,6 +718,7 @@ public final class IrisForwardExecutor implements AutoCloseable {
                     if (inspect.target() >= 0 && inspect.target() < colortex.length) inspectTarget(cmd, stack, in, inspect.target());
                     break;
                 }
+                baseUniforms.put("renderStage", pass.name().equals("gbuffers_skybasic") ? SKY_STAGE : NO_RENDER_STAGE);
                 fillUbo(slot, i, pass, baseUniforms, extra);
                 Set<Integer> mipmapped = targets.mipmapped(pass.name());
                 for (int target : mipmapped) {
@@ -848,7 +852,7 @@ public final class IrisForwardExecutor implements AutoCloseable {
         u.put("atlasSize", new float[] {1024, 1024});
         u.put("previousModelViewMatrix", in.modelView());
         u.put("previousProjectionMatrix", in.projection());
-        u.put("renderStage", new float[] {0});
+        u.put("renderStage", NO_RENDER_STAGE);
         u.put("blockEntityId", new float[] {-1});
         u.put("entityId", new float[] {-1});
         u.put("endFlashPosition", new float[] {0, 0, 0});
@@ -1191,7 +1195,7 @@ public final class IrisForwardExecutor implements AutoCloseable {
         if (program.startsWith("gbuffers_hand")) {
             return "hand";
         }
-        if (program.equals("gbuffers_skybasic") || program.equals("gbuffers_skytextured")) {
+        if (program.equals("gbuffers_skybasic")) {
             return "sky";
         }
         return program;

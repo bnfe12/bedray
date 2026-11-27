@@ -18,6 +18,11 @@ Add these JVM arguments to a development instance and restart the game.
 using legacy fragment outputs, Bedray applies `alphaTest.<program>` to the first output's alpha after
 the pack entry point returns. Shared terrain geometry uses `GREATER 0.5` when the pack supplies no override.
 
+The raster host takes `depthtex1` before translucent geometry and `depthtex2` before the solid hand stage.
+`item.properties` IDs are applied to the index ranges of captured item stack draws. For spatial scaling the
+isolated world target carries the pack's final color into the Bedray upscaler. Temporal scaling still needs a
+matching pack-produced depth and motion handoff.
+
 The sections below describe the original fullscreen-only path and its development history.
 
 ## Fullscreen-only source scope

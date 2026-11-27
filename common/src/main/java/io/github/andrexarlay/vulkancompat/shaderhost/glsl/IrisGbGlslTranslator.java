@@ -512,8 +512,13 @@ public final class IrisGbGlslTranslator {
                 unsupported.add(e.getMessage());
             }
         }
-        src.append("#line 1 \"").append(displayName).append("\"\n")
-            .append(vertex ? IrisGlslTranslator.convertVertexClipDepth(code) : code);
+        if (vertex) {
+            // The engine's sky disc extends beyond a pack's finite gameplay far plane.
+            code = displayName.equals("gbuffers_skybasic.vsh")
+                ? IrisGlslTranslator.wrapMain(code, "gl_Position.z = gl_Position.w;")
+                : IrisGlslTranslator.convertVertexClipDepth(code);
+        }
+        src.append("#line 1 \"").append(displayName).append("\"\n").append(code);
         return new Result(src.toString(), unsupported, List.copyOf(drawBuffers), Map.copyOf(varyingLocations),
             Collections.unmodifiableMap(new LinkedHashMap<>(uboUsed)), samplerBindings,
             Collections.unmodifiableMap(new LinkedHashMap<>(uboOffsets)), uboBytes);

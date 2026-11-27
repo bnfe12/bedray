@@ -1,6 +1,9 @@
 package io.github.andrexarlay.vulkancompat.shaderhost.iris;
 
 import io.github.andrexarlay.vulkancompat.rt.sodium.DecodedSection;
+import net.minecraft.client.renderer.state.level.SkyRenderState;
+import net.minecraft.util.Mth;
+import net.minecraft.world.level.dimension.DimensionType;
 import java.util.ArrayList;
 import java.util.List;
 
@@ -31,6 +34,39 @@ public final class IrisGeometrySource {
     }
 
     private IrisGeometrySource() {}
+
+    static Mesh buildBasicSky(SkyRenderState sky) {
+        if (sky == null || sky.skybox != DimensionType.Skybox.OVERWORLD || sky.skyColor == null) return null;
+        int discCount = sky.shouldRenderDarkDisc ? 2 : 1;
+        float[] vertices = new float[discCount * 10 * STRIDE_FLOATS];
+        int[] indices = new int[discCount * 8 * 3];
+        fillSkyDisc(vertices, indices, 0, 16f, 512f, sky.skyColor.x(), sky.skyColor.y(), sky.skyColor.z());
+        if (discCount == 2) fillSkyDisc(vertices, indices, 1, -4f, -512f, 0f, 0f, 0f);
+        return new Mesh(vertices, indices, STRIDE_FLOATS);
+    }
+
+    /** The 26.3 SkyRenderer fan, with its center vertex and eight rim segments. */
+    private static void fillSkyDisc(float[] vertices, int[] indices, int disc, float y, float radius,
+                                    float r, float g, float b) {
+        int base = disc * 10;
+        for (int v = 0; v < 10; v++) {
+            int at = (base + v) * STRIDE_FLOATS;
+            float angle = (-180 + (v - 1) * 45) * Mth.DEG_TO_RAD;
+            vertices[at] = v == 0 ? 0f : radius * Mth.cos(angle);
+            vertices[at + 1] = y;
+            vertices[at + 2] = v == 0 ? 0f : 512f * Mth.sin(angle);
+            vertices[at + 3] = r;
+            vertices[at + 4] = g;
+            vertices[at + 5] = b;
+            vertices[at + 6] = 1f;
+        }
+        for (int i = 0; i < 8; i++) {
+            int at = (disc * 8 + i) * 3;
+            indices[at] = base;
+            indices[at + 1] = base + i + 1;
+            indices[at + 2] = base + i + 2;
+        }
+    }
 
     static Mesh withoutIndices(Mesh mesh, int first, int count) {
         if (first < 0 || count < 0 || first > mesh.indices().length || count > mesh.indices().length - first) {

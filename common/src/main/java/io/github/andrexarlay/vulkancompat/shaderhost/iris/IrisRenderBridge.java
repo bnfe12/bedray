@@ -385,6 +385,10 @@ public final class IrisRenderBridge {
             if (!IrisForwardExecutor.frameIsCoherent(full.passes(), meshes.keySet())) {
                 return RenderOutcome.SKIPPED;
             }
+            if (levelState != null) {
+                var sky = IrisGeometrySource.buildBasicSky(levelState.skyRenderState);
+                if (sky != null) meshes.put("sky", sky);
+            }
             IrisForwardExecutor exec = getOrCreateForwardExecutor(cmd, host, full, engineColorFormat);
             if (exec == null) {
                 return RenderOutcome.FAILED;
