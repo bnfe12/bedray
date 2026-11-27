@@ -292,10 +292,7 @@ public final class IrisGbGlslTranslator {
         }
 
         // Legacy texture/shadow functions and vertex ids.
-        code = code.replaceAll("\\btexture2DGradARB\\b", "textureGrad").replaceAll("\\btexture2DLodARB\\b", "textureLod");
-        code = code.replaceAll("\\btexture2DLod\\b", "textureLod").replaceAll("\\btexture2D\\b", "texture");
-        code = code.replaceAll("\\btexture3D\\b", "texture");
-        code = code.replaceAll("\\btexelFetch2D(?=\\s*\\()", "texelFetch");
+        code = IrisGlslTranslator.rewriteLegacySampling(code);
         code = wrapShadowCalls(code);
         code = code.replaceAll("\\bgl_VertexID\\b", "gl_VertexIndex").replaceAll("\\bgl_InstanceID\\b", "gl_InstanceIndex");
 

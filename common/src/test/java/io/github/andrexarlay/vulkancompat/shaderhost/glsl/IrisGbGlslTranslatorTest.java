@@ -53,7 +53,8 @@ class IrisGbGlslTranslatorTest {
             uniform sampler2D colortex0;
             uniform vec3 eyePosition;
             varying vec2 uv;
-            void main() { gl_FragColor = texelFetch2D(colortex0, ivec2(uv), 0) + vec4(eyePosition, 0.0); }
+            vec4 readColor(sampler2D sampler) { return texelFetch2D(sampler, ivec2(uv), 0); }
+            void main() { gl_FragColor = readColor(colortex0) + vec4(eyePosition, 0.0); }
             """;
         var varyings = new LinkedHashMap<String, Integer>();
         var v = IrisGbGlslTranslator.translate(vertex, IrisGlslTranslator.Stage.VERTEX, varyings, "gbuffers_textured.vsh");

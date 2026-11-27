@@ -246,8 +246,7 @@ public final class IrisGlslTranslator {
         }
 
         String code = body.toString();
-        code = code.replaceAll("\\btexture2DLod\\b", "textureLod").replaceAll("\\btexture2D\\b", "texture");
-        code = code.replaceAll("\\btexelFetch2D(?=\\s*\\()", "texelFetch");
+        code = rewriteLegacySampling(code);
         code = code.replaceAll("\\bgl_VertexID\\b", "gl_VertexIndex").replaceAll("\\bgl_InstanceID\\b", "gl_InstanceIndex");
         code = code.replaceAll("\\bftransform\\s*\\(\\s*\\)", "(vkb_ortho * vec4(vkb_corner(), 0.0, 1.0))");
         code = code.replaceAll("\\bgl_Vertex\\b", "vec4(vkb_corner(), 0.0, 1.0)");
@@ -359,6 +358,15 @@ public final class IrisGlslTranslator {
         // Push members use the same typed catalogue and explicit offsets in both stages.
         // Unread vertex outputs are legal: this host submits explicit Vulkan locations without game reflection remapping.
         return errors;
+    }
+
+    static String rewriteLegacySampling(String code) {
+        // OpenGL programs can name arguments "sampler"; Vulkan GLSL reserves it for separate samplers.
+        return code.replaceAll("\\bsampler\\b", "vkb_gl_sampler")
+            .replaceAll("\\btexture2DGradARB\\b", "textureGrad")
+            .replaceAll("\\btexture2D(?:LodARB|Lod)\\b", "textureLod")
+            .replaceAll("\\btexture(?:2D|3D)\\b", "texture")
+            .replaceAll("\\btexelFetch2D(?=\\s*\\()", "texelFetch");
     }
 
     static String convertVertexClipDepth(String code) {
