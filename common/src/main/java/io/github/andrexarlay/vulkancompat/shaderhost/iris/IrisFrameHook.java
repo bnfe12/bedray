@@ -21,6 +21,8 @@ import org.lwjgl.vulkan.VkCommandBuffer;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
+import java.util.Objects;
+
 /**
  * I3.5: per-frame driver of the Iris pack-level host, called from {@code MixinGameRenderer} (render thread only).
  * <p>
@@ -29,7 +31,7 @@ import org.slf4j.LoggerFactory;
  * uniform timing once per frame and {@link #renderWorldPost} records the pack's composite/final passes over the engine
  * color image at the one documented frame point (head of {@code render3dHud}, after the RT copy and the world depth
  * copy: engine color and depth are final, the hand is not drawn yet, no render pass is open, GUI and upscale follow).
- * One {@code [VKB-IRIS]} line is logged per world frame. Any executor failure disables the iris host for the session
+ * The {@code [VKB-IRIS]} status is logged on change and periodically while rendering. Any executor failure disables the iris host for the session
  * (honest fallback: the untouched engine image is shown) and tears the executor down.
  * <p>
  * {@link #teardown} runs on world unload/change ({@code Minecraft.setLevel}) and resource reload
@@ -38,6 +40,18 @@ import org.slf4j.LoggerFactory;
  */
 public final class IrisFrameHook {
     private static final Logger LOGGER = LoggerFactory.getLogger("VulkanRtx/IrisHost");
+    private static final int STATUS_INTERVAL_FRAMES = 120;
+    private static final boolean LOG_EVERY_FRAME = Boolean.getBoolean("bedray.iris.logFrames");
+    private record FrameStatus(ShaderHostKind requested, ShaderHostKind active, ShaderHostState state,
+                               int passes, boolean recorded, String reason) {
+        boolean matches(ShaderHostKind requested, ShaderHostKind active, ShaderHostState state,
+                        int passes, boolean recorded, String reason) {
+            return this.requested == requested && this.active == active && this.state == state
+                && this.passes == passes && this.recorded == recorded && Objects.equals(this.reason, reason);
+        }
+    }
+    private static FrameStatus lastLogged;
+    private static int framesSinceStatus;
 
     private IrisFrameHook() {}
 
@@ -138,12 +152,20 @@ public final class IrisFrameHook {
         if (current != null && current.active() != sel.active()) {
             state = current.requestedStatus().state();
         }
-        LOGGER.info(logLine(sel.requested(), current == null ? sel.active() : current.active(), state, passes, recorded, reason));
+        ShaderHostKind active = current == null ? sel.active() : current.active();
+        if (LOG_EVERY_FRAME || lastLogged == null || ++framesSinceStatus >= STATUS_INTERVAL_FRAMES
+                || !lastLogged.matches(sel.requested(), active, state, passes, recorded, reason)) {
+            LOGGER.info(logLine(sel.requested(), active, state, passes, recorded, reason));
+            lastLogged = new FrameStatus(sel.requested(), active, state, passes, recorded, reason);
+            framesSinceStatus = 0;
+        }
         return recorded;
     }
 
     /** World unload/change and resource reload: destroy the executor's GPU objects while the device is alive. */
     public static void teardown(String reason) {
+        lastLogged = null;
+        framesSinceStatus = 0;
         if (!irisActive()) {
             return;
         }
@@ -155,7 +177,7 @@ public final class IrisFrameHook {
         }
     }
 
-    /** The per-frame verifier line: {@code [VKB-IRIS] requested=... active=... state=... passes=N recorded=...}. */
+    /** The verifier line: {@code [VKB-IRIS] requested=... active=... state=... passes=N recorded=...}. */
     static String logLine(ShaderHostKind requested, ShaderHostKind active, ShaderHostState state,
                           int passes, boolean recorded, String reason) {
         StringBuilder sb = new StringBuilder("[VKB-IRIS] requested=").append(requested.configName())

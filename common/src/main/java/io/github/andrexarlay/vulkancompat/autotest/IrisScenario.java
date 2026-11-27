@@ -3,9 +3,12 @@ package io.github.andrexarlay.vulkancompat.autotest;
 import io.github.andrexarlay.vulkanbridge.autotest.AutotestContext;
 import io.github.andrexarlay.vulkanbridge.autotest.AutotestScenario;
 import io.github.andrexarlay.vulkancompat.rtx.debug.DebugInfo;
+import io.github.andrexarlay.vulkancompat.rtx.debug.PerfMonitor;
 import io.github.andrexarlay.vulkancompat.shaderhost.ShaderHosts;
 import io.github.andrexarlay.vulkancompat.shaderhost.iris.IrisForwardExecutor;
 import io.github.andrexarlay.vulkancompat.shaderhost.iris.IrisRenderBridge;
+
+import java.util.Locale;
 
 /**
  * {@code iris}: live evidence for the iris shader host. Logs the host selection, the post runtime status and every
@@ -103,6 +106,12 @@ public final class IrisScenario implements AutotestScenario {
                 "requested_state", String.valueOf(selection.requestedStatus()));
         }
         ctx.log("scenario", name(), "phase", phase, "post_runtime", IrisRenderBridge.runtimeStatus());
+        if (PerfMonitor.publishedVersion() > 0) {
+            ctx.log("scenario", name(), "phase", phase, "frame_ms", String.format(Locale.ROOT, "%.3f", PerfMonitor.frameIntervalMs()),
+                "world_cpu_ms", segmentMs(PerfMonitor.Segment.WORLD, false), "world_gpu_ms", segmentMs(PerfMonitor.Segment.WORLD, true),
+                "post_cpu_ms", segmentMs(PerfMonitor.Segment.POST, false), "post_gpu_ms", segmentMs(PerfMonitor.Segment.POST, true),
+                "upscale_cpu_ms", segmentMs(PerfMonitor.Segment.UPSCALE, false), "upscale_gpu_ms", segmentMs(PerfMonitor.Segment.UPSCALE, true));
+        }
         for (String line : DebugInfo.lines()) {
             String plain = DebugText.plain(line);
             if (plain.startsWith("[SHADER-HOST]") || plain.startsWith("[IRIS") || plain.startsWith("[RT-PIPELINE]")
@@ -110,5 +119,12 @@ public final class IrisScenario implements AutotestScenario {
                 ctx.log("scenario", name(), "phase", phase, "f3", plain);
             }
         }
+    }
+
+    private static String segmentMs(PerfMonitor.Segment segment, boolean gpu) {
+        boolean valid = gpu ? PerfMonitor.gpuValid(segment) : PerfMonitor.cpuValid(segment);
+        if (!valid) return "unavailable";
+        double ms = gpu ? PerfMonitor.gpuMs(segment) : PerfMonitor.cpuMs(segment);
+        return String.format(Locale.ROOT, "%.3f", ms);
     }
 }
