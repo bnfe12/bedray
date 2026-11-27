@@ -145,6 +145,24 @@ class IrisGbGlslTranslatorTest {
     }
 
     @Test
+    void unusedUniformMayShareANameWithALocalVariable() throws SpirvCompiler.SpirvCompileException {
+        String fragment = """
+            #version 130
+            uniform float velocity;
+            vec2 motion() {
+                vec2 velocity = vec2(0.0);
+                return velocity;
+            }
+            void main() { gl_FragColor = vec4(motion(), 0.0, 1.0); }
+            """;
+        var result = IrisGbGlslTranslator.translate(fragment, IrisGlslTranslator.Stage.FRAGMENT,
+            new LinkedHashMap<>(), "composite6.fsh");
+        assertTrue(result.unsupported().isEmpty(), result.unsupported().toString());
+        assertTrue(SpirvCompiler.isValidSpirv(SpirvCompiler.compile(result.source(),
+            IrisGlslTranslator.Stage.FRAGMENT, "composite6.fsh")));
+    }
+
+    @Test
     void unknownUniformNamedUnsupported() {
         String fs = """
             #version 120

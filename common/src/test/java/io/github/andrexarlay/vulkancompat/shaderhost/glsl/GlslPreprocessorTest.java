@@ -9,6 +9,22 @@ import static org.junit.jupiter.api.Assertions.*;
 class GlslPreprocessorTest {
 
     @Test
+    void aliasedOptionControlsTheActiveBranch() {
+        String src = """
+            #define QUALITY 2
+            #define LIGHT_QUALITY QUALITY
+            #if LIGHT_QUALITY > 0 && defined(QUALITY)
+            float enabled;
+            #else
+            float disabled;
+            #endif
+            """;
+        String translated = GlslPreprocessor.process(src, Map.of());
+        assertTrue(translated.contains("float enabled;"));
+        assertFalse(translated.contains("float disabled;"));
+    }
+
+    @Test
     void stageGuardsSelectBranch() {
         String src = String.join("\n",
             "#ifdef VSH",

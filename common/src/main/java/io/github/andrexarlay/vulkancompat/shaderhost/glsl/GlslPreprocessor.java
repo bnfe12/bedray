@@ -146,7 +146,7 @@ public final class GlslPreprocessor {
             m.appendReplacement(sb, macros.containsKey(name) ? "1" : "0");
         }
         m.appendTail(sb);
-        String resolved = sb.toString();
+        String resolved = expandMacros(sb.toString(), macros);
         try {
             return IrisUniformBlock.Expr.eval(resolved, name -> {
                 Macro mac = macros.get(name);

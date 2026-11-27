@@ -281,7 +281,7 @@ public final class IrisGbGlslTranslator {
         boolean vertex = stage == IrisGlslTranslator.Stage.VERTEX;
         for (var input : discardedInputs.entrySet()) {
             String name = input.getKey().split("\\[", 2)[0];
-            if (Pattern.compile("\\b" + Pattern.quote(name) + "\\b").matcher(code).find()) {
+            if (referencesGlobal(code, name)) {
                 unsupported.add(input.getValue());
             }
         }
@@ -522,6 +522,37 @@ public final class IrisGbGlslTranslator {
     private static String declareAttribute(String name, IrisAttributes.Attr attribute) {
         String input = name.equals("vaPosition") ? "vkb_meshPosition" : name;
         return "layout(location = " + attribute.location() + ") in " + attribute.type() + " " + input + ";\n";
+    }
+
+    private static boolean referencesGlobal(String code, String name) {
+        var tokens = Pattern.compile("[{}]|\\b" + Pattern.quote(name) + "\\b").matcher(code);
+        var localDeclaration = Pattern.compile(
+            "\\b(?:float|double|bool|int|uint|[biud]?vec[234]|d?mat[234](?:x[234])?)\\s+" + Pattern.quote(name)).matcher(code);
+        int depth = 0;
+        int shadowDepth = 0;
+        while (tokens.find()) {
+            switch (tokens.group()) {
+                case "{" -> depth++;
+                case "}" -> {
+                    depth--;
+                    if (depth < shadowDepth) shadowDepth = 0;
+                }
+                default -> {
+                    if (shadowDepth > 0) continue;
+                    int before = tokens.start() - 1;
+                    while (before >= 0 && Character.isWhitespace(code.charAt(before))) before--;
+                    if (before >= 0 && code.charAt(before) == '.') continue;
+                    int typeStart = before;
+                    while (typeStart >= 0 && Character.isJavaIdentifierPart(code.charAt(typeStart))) typeStart--;
+                    if (depth > 0 && localDeclaration.region(typeStart + 1, tokens.end()).matches()) {
+                        shadowDepth = depth;
+                    } else {
+                        return true;
+                    }
+                }
+            }
+        }
+        return false;
     }
 
     private static String applyLegacyAlphaTest(String code, String directive) {
