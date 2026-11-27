@@ -335,6 +335,7 @@ public final class IrisGbGlslTranslator {
             code = code.replaceAll("\\bftransform\\s*\\(\\s*\\)", "(vkb_ortho * vec4(vkb_corner(), 0.0, 1.0))");
             code = code.replaceAll("\\bgl_Vertex\\b", "vec4(vkb_corner(), 0.0, 1.0)");
             code = code.replaceAll("\\bgl_MultiTexCoord0\\b", "vec4(vkb_corner(), 0.0, 1.0)");
+            code = code.replaceAll("\\bgl_MultiTexCoord1\\b", "vec4(0.0, 0.0, 0.0, 1.0)");
             if (usesVaPosition) {
                 code = code.replaceAll("\\bvaPosition\\b", "vec3(vkb_corner(), 0.0)");
             }
