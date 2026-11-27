@@ -3,6 +3,7 @@ package io.github.andrexarlay.vulkancompat.rtx.upscaler.dlss;
 import com.mojang.renderpearl.api.device.DeviceInfo;
 import com.mojang.renderpearl.backend.vulkan.VulkanDevice;
 import io.github.andrexarlay.vulkanbridge.platform.LogPaths;
+import io.github.andrexarlay.vulkancompat.rt.world.RtFailure;
 import io.github.andrexarlay.vulkancompat.rtx.raytracing.VulkanCapabilityChecker;
 import io.github.andrexarlay.vulkancompat.rtx.WorldTargetManager;
 import io.github.andrexarlay.vulkancompat.rtx.upscaler.UpscalerBackend;
@@ -11,6 +12,7 @@ import io.github.andrexarlay.vulkancompat.rtx.upscaler.UpscalerRequest;
 import net.minecraft.client.Minecraft;
 import org.lwjgl.system.FunctionProvider;
 import org.lwjgl.vulkan.VK;
+import org.lwjgl.vulkan.VK10;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
@@ -704,6 +706,24 @@ public final class DlssRuntime {
         activeMode = null;
         activeInput = null;
         state = State.IDLE;
+    }
+
+    /** Retires direct NGX while its Vulkan device and command encoder are still alive. */
+    public static synchronized void onDeviceClose(VulkanDevice device, boolean sharedWithStreamline) {
+        if (contextDevice != device || !ngxInitialised || nativeLib == null) return;
+        try {
+            cleanup();
+            if (sharedWithStreamline) return;
+            device.createCommandEncoder().submit();
+            RtFailure.check(VK10.vkDeviceWaitIdle(device.vkDevice()), "dlss_device_close_wait");
+            nativeLib.shutdown();
+            ngxInitialised = false;
+            contextDevice = null;
+            neuralRendering = null;
+            LOGGER.info("[VKB-DLSS] event=ngx_closed before_device_destroy=true");
+        } catch (RuntimeException | LinkageError failure) {
+            LOGGER.error("[VKB-DLSS] stage=device_close result=retirement_failed", failure);
+        }
     }
 
     private static void fail(String stage, String result) {

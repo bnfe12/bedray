@@ -1,6 +1,8 @@
 package io.github.andrexarlay.vulkancompat.mixin.framegen;
 
 import io.github.andrexarlay.vulkancompat.rtx.framegen.FrameGenRuntime;
+import io.github.andrexarlay.vulkancompat.rtx.framegen.StreamlineBootstrap;
+import io.github.andrexarlay.vulkancompat.rtx.upscaler.dlss.DlssRuntime;
 import org.spongepowered.asm.mixin.Mixin;
 import org.spongepowered.asm.mixin.injection.At;
 import org.spongepowered.asm.mixin.injection.Inject;
@@ -16,6 +18,7 @@ public abstract class MixinVulkanDeviceFrameGen {
     private void vkb$shutdownStreamline(CallbackInfo ci) {
         var device = (com.mojang.renderpearl.backend.vulkan.VulkanDevice) (Object) this;
         io.github.andrexarlay.vulkancompat.rtx.WorldTargetManager.retireNeuralRenderingForDevice(device);
+        DlssRuntime.onDeviceClose(device, StreamlineBootstrap.isReady());
         io.github.andrexarlay.vulkancompat.shaderhost.customrt.CustomRtStage.onDeviceClose(device);
         io.github.andrexarlay.vulkancompat.shaderhost.iris.IrisRenderBridge.onDeviceClose(device);
         io.github.andrexarlay.vulkancompat.compute.ComputeRenderBridge.onDeviceClose(device);
