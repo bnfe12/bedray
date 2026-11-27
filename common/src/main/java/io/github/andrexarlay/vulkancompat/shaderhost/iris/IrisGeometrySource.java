@@ -37,34 +37,45 @@ public final class IrisGeometrySource {
 
     static Mesh buildBasicSky(SkyRenderState sky) {
         if (sky == null || sky.skybox != DimensionType.Skybox.OVERWORLD || sky.skyColor == null) return null;
-        int discCount = sky.shouldRenderDarkDisc ? 2 : 1;
-        float[] vertices = new float[discCount * 10 * STRIDE_FLOATS];
-        int[] indices = new int[discCount * 8 * 3];
-        fillSkyDisc(vertices, indices, 0, 16f, 512f, sky.skyColor.x(), sky.skyColor.y(), sky.skyColor.z());
-        if (discCount == 2) fillSkyDisc(vertices, indices, 1, -4f, -512f, 0f, 0f, 0f);
+        // Cover directions below the disc's rim with the same pack sky pass instead of exposing the fog clear color.
+        float[] vertices = new float[(sky.shouldRenderDarkDisc ? 18 : 8) * STRIDE_FLOATS];
+        int[] shell = {
+            0, 1, 3, 0, 3, 2, 4, 6, 7, 4, 7, 5,
+            0, 4, 5, 0, 5, 1, 2, 3, 7, 2, 7, 6,
+            0, 2, 6, 0, 6, 4, 1, 5, 7, 1, 7, 3
+        };
+        for (int v = 0; v < 8; v++) {
+            int at = v * STRIDE_FLOATS;
+            vertices[at] = (v & 1) == 0 ? -512f : 512f;
+            vertices[at + 1] = (v & 2) == 0 ? -512f : 512f;
+            vertices[at + 2] = (v & 4) == 0 ? -512f : 512f;
+            vertices[at + 3] = sky.skyColor.x();
+            vertices[at + 4] = sky.skyColor.y();
+            vertices[at + 5] = sky.skyColor.z();
+            vertices[at + 6] = 1f;
+        }
+        int[] indices = shell;
+        if (sky.shouldRenderDarkDisc) {
+            indices = java.util.Arrays.copyOf(shell, shell.length + 24);
+            appendDarkDisc(vertices, indices, shell.length);
+        }
         return new Mesh(vertices, indices, STRIDE_FLOATS);
     }
 
-    /** The 26.3 SkyRenderer fan, with its center vertex and eight rim segments. */
-    private static void fillSkyDisc(float[] vertices, int[] indices, int disc, float y, float radius,
-                                    float r, float g, float b) {
-        int base = disc * 10;
+    private static void appendDarkDisc(float[] vertices, int[] indices, int firstIndex) {
         for (int v = 0; v < 10; v++) {
-            int at = (base + v) * STRIDE_FLOATS;
+            int at = (8 + v) * STRIDE_FLOATS;
             float angle = (-180 + (v - 1) * 45) * Mth.DEG_TO_RAD;
-            vertices[at] = v == 0 ? 0f : radius * Mth.cos(angle);
-            vertices[at + 1] = y;
+            vertices[at] = v == 0 ? 0f : -512f * Mth.cos(angle);
+            vertices[at + 1] = -4f;
             vertices[at + 2] = v == 0 ? 0f : 512f * Mth.sin(angle);
-            vertices[at + 3] = r;
-            vertices[at + 4] = g;
-            vertices[at + 5] = b;
             vertices[at + 6] = 1f;
         }
         for (int i = 0; i < 8; i++) {
-            int at = (disc * 8 + i) * 3;
-            indices[at] = base;
-            indices[at + 1] = base + i + 1;
-            indices[at + 2] = base + i + 2;
+            int at = firstIndex + i * 3;
+            indices[at] = 8;
+            indices[at + 1] = 9 + i;
+            indices[at + 2] = 10 + i;
         }
     }
 
