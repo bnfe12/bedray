@@ -102,7 +102,6 @@ public final class IrisForwardExecutor implements AutoCloseable {
     private static final Logger LOGGER = LoggerFactory.getLogger("Bedray/IrisForwardExecutor");
 
     public static final int FRAME_SLOTS = 3;
-    public static final int MAX_PASS_SETS = 64;
     private static final int D32 = VK10.VK_FORMAT_D32_SFLOAT;
     private static final float[] SKY_STAGE = {IrisStandardMacros.RENDER_STAGES.indexOf("SKY")};
     private static final float[] NO_RENDER_STAGE = {0f};
@@ -262,6 +261,8 @@ public final class IrisForwardExecutor implements AutoCloseable {
         if (!result.success()) {
             throw new IllegalArgumentException("graph not successful: " + result.status().detail());
         }
+        int passCount = result.passes().size();
+        if (passCount == 0) throw new IllegalArgumentException("shader pack graph has no passes");
         this.graph = result;
         readsOpaqueDepth = result.passes().stream().anyMatch(pass -> pass.allSamplerBindings().contains(OPAQUE_DEPTH_BINDING));
         readsPreHandDepth = result.passes().stream().anyMatch(pass -> pass.allSamplerBindings().contains(PRE_HAND_DEPTH_BINDING));
@@ -286,7 +287,6 @@ public final class IrisForwardExecutor implements AutoCloseable {
             }
         }
         int max = 26;
-        int passCount = result.passes().size();
         passSamplerBindings = new int[passCount][];
         for (int i = 0; i < passCount; i++) {
             int[] bindings = result.passes().get(i).allSamplerBindings().stream().mapToInt(Integer::intValue).sorted().toArray();
@@ -326,32 +326,31 @@ public final class IrisForwardExecutor implements AutoCloseable {
             RtFailure.check(VK10.vkCreatePipelineLayout(device, pli, null, p), "iris_fwd_pipe_layout");
             pipelineLayout = p.get(0);
 
-            int totalSets = FRAME_SLOTS * MAX_PASS_SETS;
+            int totalSets = Math.multiplyExact(FRAME_SLOTS, passCount);
             VkDescriptorPoolSize.Buffer sizes = VkDescriptorPoolSize.calloc(2, stack);
-            sizes.get(0).type(VK10.VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER).descriptorCount(totalSets * samplerCount);
+            sizes.get(0).type(VK10.VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER)
+                .descriptorCount(Math.multiplyExact(totalSets, samplerCount));
             sizes.get(1).type(VK10.VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER).descriptorCount(totalSets);
             VkDescriptorPoolCreateInfo pi = VkDescriptorPoolCreateInfo.calloc(stack).sType$Default()
                 .maxSets(totalSets).pPoolSizes(sizes);
             RtFailure.check(VK10.vkCreateDescriptorPool(device, pi, null, p), "iris_fwd_pool");
             descriptorPool = p.get(0);
 
-            descriptorSets = new long[FRAME_SLOTS][MAX_PASS_SETS];
+            descriptorSets = new long[FRAME_SLOTS][passCount];
             boundSamplerViews = new long[FRAME_SLOTS][passCount][];
             uniformDescriptorWritten = new boolean[FRAME_SLOTS][passCount];
-            uboBufs = new RtMemory.Buf[FRAME_SLOTS][MAX_PASS_SETS];
-            LongBuffer layouts = stack.mallocLong(MAX_PASS_SETS);
-            for (int i = 0; i < MAX_PASS_SETS; i++) {
+            uboBufs = new RtMemory.Buf[FRAME_SLOTS][passCount];
+            LongBuffer layouts = stack.mallocLong(passCount);
+            for (int i = 0; i < passCount; i++) {
                 layouts.put(i, descriptorSetLayout);
             }
+            LongBuffer pSets = stack.mallocLong(passCount);
             for (int slot = 0; slot < FRAME_SLOTS; slot++) {
                 VkDescriptorSetAllocateInfo ai = VkDescriptorSetAllocateInfo.calloc(stack).sType$Default()
                     .descriptorPool(descriptorPool).pSetLayouts(layouts);
-                LongBuffer pSets = stack.mallocLong(MAX_PASS_SETS);
                 RtFailure.check(VK10.vkAllocateDescriptorSets(device, ai, pSets), "iris_fwd_sets");
-                for (int i = 0; i < MAX_PASS_SETS; i++) {
+                for (int i = 0; i < passCount; i++) {
                     descriptorSets[slot][i] = pSets.get(i);
-                }
-                for (int i = 0; i < passCount && i < MAX_PASS_SETS; i++) {
                     boundSamplerViews[slot][i] = new long[passSamplerBindings[i].length];
                     uboBufs[slot][i] = memory.createBuffer("iris_fwd_ubo_" + slot + "_" + i,
                         Math.max(16, result.passes().get(i).uboBytes()), VK10.VK_BUFFER_USAGE_UNIFORM_BUFFER_BIT, true);
