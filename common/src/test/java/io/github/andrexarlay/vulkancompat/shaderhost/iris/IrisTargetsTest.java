@@ -1,13 +1,16 @@
 package io.github.andrexarlay.vulkancompat.shaderhost.iris;
 
+import io.github.andrexarlay.vulkancompat.shaderhost.glsl.IrisConstDirectives;
 import io.github.andrexarlay.vulkancompat.shaderhost.pack.IrisPackSettings;
 import io.github.andrexarlay.vulkancompat.shaderhost.pack.PackProperties;
 import org.junit.jupiter.api.Test;
 
+import java.util.List;
 import java.util.Set;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 class IrisTargetsTest {
@@ -39,6 +42,21 @@ class IrisTargetsTest {
         assertEquals(126, t.depths().get(0).vkFormat()); // VK_FORMAT_D32_SFLOAT
         assertEquals(2, t.shadowDepths().size());
         assertEquals(2, t.shadowColors().size());
+        assertEquals(1024, t.shadowMapResolution());
+    }
+
+    @Test
+    void shadowResolutionComesFromTheActiveProgramDirectives() {
+        var shadow = new IrisRenderTargets.ProgramDirectives("shadow",
+            IrisConstDirectives.parse("const int shadowMapResolution = 4096;"), false, null);
+        var composite = new IrisRenderTargets.ProgramDirectives("composite",
+            IrisConstDirectives.parse("const int shadowMapResolution = 4096;"), false, null);
+        assertEquals(4096, IrisTargets.resolveShadowMapResolution(List.of(shadow, composite)));
+
+        var inconsistent = new IrisRenderTargets.ProgramDirectives("composite1",
+            IrisConstDirectives.parse("const int shadowMapResolution = 2048;"), false, null);
+        assertThrows(IllegalArgumentException.class,
+            () -> IrisTargets.resolveShadowMapResolution(List.of(shadow, inconsistent)));
     }
 
     @Test

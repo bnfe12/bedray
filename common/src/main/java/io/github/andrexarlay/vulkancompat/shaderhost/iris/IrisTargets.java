@@ -26,18 +26,20 @@ public final class IrisTargets {
     private final List<ColorDesc> shadowColors;
     private final IrisRenderTargets.Resolution directives;
     private final IrisWorldUniforms.Constants worldConstants;
+    private final int shadowMapResolution;
     private final int[] ping;
     private int width;
     private int height;
 
     private IrisTargets(List<ColorDesc> colors, List<DepthDesc> depths, List<DepthDesc> shadowDepths, List<ColorDesc> shadowColors,
-                        IrisRenderTargets.Resolution directives, IrisWorldUniforms.Constants worldConstants) {
+                        IrisRenderTargets.Resolution directives, IrisWorldUniforms.Constants worldConstants, int shadowMapResolution) {
         this.colors = List.copyOf(colors);
         this.depths = List.copyOf(depths);
         this.shadowDepths = List.copyOf(shadowDepths);
         this.shadowColors = List.copyOf(shadowColors);
         this.directives = directives;
         this.worldConstants = worldConstants;
+        this.shadowMapResolution = shadowMapResolution;
         this.ping = new int[colors.size()];
     }
 
@@ -74,7 +76,33 @@ public final class IrisTargets {
         List<DepthDesc> depths = List.of(new DepthDesc(0, D32), new DepthDesc(1, D32), new DepthDesc(2, D32));
         List<DepthDesc> shadowDepths = List.of(new DepthDesc(0, D32), new DepthDesc(1, D32));
         List<ColorDesc> shadowColors = List.of(new ColorDesc(0, "RGBA8", vkFormat("RGBA8")), new ColorDesc(1, "RGBA8", vkFormat("RGBA8")));
-        return new IrisTargets(colors, depths, shadowDepths, shadowColors, directives, IrisWorldUniforms.Constants.resolve(programs));
+        return new IrisTargets(colors, depths, shadowDepths, shadowColors, directives,
+            IrisWorldUniforms.Constants.resolve(programs), resolveShadowMapResolution(programs));
+    }
+
+    static int resolveShadowMapResolution(List<IrisRenderTargets.ProgramDirectives> programs) {
+        Integer resolution = null;
+        for (var program : programs) {
+            for (var directive : program.directives()) {
+                if (!directive.name().equals("shadowMapResolution")) continue;
+                Float value = IrisConstDirectives.number(directive.value());
+                if (directive.type() != IrisConstDirectives.Type.INT || value == null
+                        || value <= 0 || value >= (double) Integer.MAX_VALUE || value != value.intValue()) {
+                    throw new IllegalArgumentException(program.program() + ": shadowMapResolution needs a positive integer");
+                }
+                int size = value.intValue();
+                if (resolution != null && resolution != size) {
+                    throw new IllegalArgumentException(program.program() + ": shadowMapResolution " + size
+                        + " conflicts with " + resolution);
+                }
+                resolution = size;
+            }
+        }
+        return resolution == null ? 1024 : resolution;
+    }
+
+    public int shadowMapResolution() {
+        return shadowMapResolution;
     }
 
     public static int vkFormat(String format) {

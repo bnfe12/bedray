@@ -31,6 +31,7 @@ import org.lwjgl.vulkan.VkDescriptorSetLayoutBinding;
 import org.lwjgl.vulkan.VkDescriptorSetLayoutCreateInfo;
 import org.lwjgl.vulkan.VkDevice;
 import org.lwjgl.vulkan.VkFormatProperties;
+import org.lwjgl.vulkan.VkPhysicalDeviceProperties;
 import org.lwjgl.vulkan.VkGraphicsPipelineCreateInfo;
 import org.lwjgl.vulkan.VkImageBlit;
 import org.lwjgl.vulkan.VkImageCopy;
@@ -102,7 +103,6 @@ public final class IrisForwardExecutor implements AutoCloseable {
 
     public static final int FRAME_SLOTS = 3;
     public static final int MAX_PASS_SETS = 64;
-    public static final int SHADOW_SIZE = 2048;
     private static final int D32 = VK10.VK_FORMAT_D32_SFLOAT;
     private static final float[] SKY_STAGE = {IrisStandardMacros.RENDER_STAGES.indexOf("SKY")};
     private static final float[] NO_RENDER_STAGE = {0f};
@@ -553,6 +553,17 @@ public final class IrisForwardExecutor implements AutoCloseable {
         if (!targets.needsRecreate(width, height) && colortex != null) {
             return;
         }
+        int shadowSize = targets.shadowMapResolution();
+        try (MemoryStack stack = MemoryStack.stackPush()) {
+            var properties = VkPhysicalDeviceProperties.calloc(stack);
+            VK10.vkGetPhysicalDeviceProperties(device.getPhysicalDevice(), properties);
+            var limits = properties.limits();
+            int imageLimit = Math.min(limits.maxImageDimension2D(), Math.min(limits.maxFramebufferWidth(), limits.maxFramebufferHeight()));
+            int maximum = Math.min(imageLimit, Math.min(limits.maxViewportDimensions(0), limits.maxViewportDimensions(1)));
+            if (shadowSize > maximum) {
+                throw new IllegalArgumentException("shadowMapResolution " + shadowSize + " exceeds device limit " + maximum);
+            }
+        }
         VK10.vkDeviceWaitIdle(device);
         destroyImages();
         targets.setSize(width, height);
@@ -588,12 +599,12 @@ public final class IrisForwardExecutor implements AutoCloseable {
         }
         shadowDepth = new RtMemory.Img[targets.shadowDepths().size()];
         for (int i = 0; i < shadowDepth.length; i++) {
-            shadowDepth[i] = memory.createImage("iris_shadowtex" + i, SHADOW_SIZE, SHADOW_SIZE, D32, depthUsage,
+            shadowDepth[i] = memory.createImage("iris_shadowtex" + i, shadowSize, shadowSize, D32, depthUsage,
                 VK10.VK_IMAGE_ASPECT_DEPTH_BIT);
         }
         shadowColor = new RtMemory.Img[targets.shadowColors().size()];
         for (int i = 0; i < shadowColor.length; i++) {
-            shadowColor[i] = memory.createImage("iris_shadowcolor" + i, SHADOW_SIZE, SHADOW_SIZE,
+            shadowColor[i] = memory.createImage("iris_shadowcolor" + i, shadowSize, shadowSize,
                 targets.shadowColors().get(i).vkFormat(), usage);
         }
         white = memory.createImage("iris_white", 1, 1, VK10.VK_FORMAT_R8G8B8A8_UNORM,
@@ -608,7 +619,8 @@ public final class IrisForwardExecutor implements AutoCloseable {
                 VK10.VK_FORMAT_R8G8B8A8_UNORM, VK10.VK_IMAGE_USAGE_SAMPLED_BIT | VK10.VK_IMAGE_USAGE_TRANSFER_DST_BIT));
         }
         imagesInitialized = false;
-        LOGGER.info("[VKB-IRIS] targets allocated: {} colortex pairs, {}x{}", targets.colorCount(), width, height);
+        LOGGER.info("[VKB-IRIS] targets allocated: {} colortex pairs, {}x{}, shadowMapResolution={}",
+            targets.colorCount(), width, height, shadowSize);
     }
 
     private void destroyImages() {
@@ -883,7 +895,7 @@ public final class IrisForwardExecutor implements AutoCloseable {
         u.put("shadowModelViewInverse", invert(in.shadowModelView()));
         u.put("shadowProjectionInverse", invert(in.shadowProjection()));
         u.put("shadowDistance", new float[] {in.far()});
-        u.put("shadowMapResolution", new float[] {SHADOW_SIZE});
+        u.put("shadowMapResolution", new float[] {targets.shadowMapResolution()});
         u.put("bedrockLevel", new float[] {-64});
         u.put("atlasSize", new float[] {1024, 1024});
         u.put("previousModelViewMatrix", in.modelView());
@@ -1159,7 +1171,8 @@ public final class IrisForwardExecutor implements AutoCloseable {
 
     private void recordShadow(VkCommandBuffer cmd, MemoryStack stack, IrisPassGraph.FullPass pass, long pipe,
                               int slot, int passIdx, Map<String, GpuMesh> meshes) {
-        setViewport(stack, cmd, SHADOW_SIZE, SHADOW_SIZE);
+        int shadowSize = targets.shadowMapResolution();
+        setViewport(stack, cmd, shadowSize, shadowSize);
         bindPass(cmd, stack, pass, pipe, slot, passIdx);
         List<Integer> buffers = pass.drawBuffers();
         VkRenderingAttachmentInfo.Buffer color = VkRenderingAttachmentInfo.calloc(buffers.size(), stack);
@@ -1171,7 +1184,7 @@ public final class IrisForwardExecutor implements AutoCloseable {
             .imageView(shadowDepth[0].view).imageLayout(VK10.VK_IMAGE_LAYOUT_GENERAL)
             .loadOp(VK10.VK_ATTACHMENT_LOAD_OP_LOAD).storeOp(VK10.VK_ATTACHMENT_STORE_OP_STORE);
         VkRenderingInfo ri = VkRenderingInfo.calloc(stack).sType$Default()
-            .renderArea(ra -> ra.extent().set(SHADOW_SIZE, SHADOW_SIZE)).layerCount(1)
+            .renderArea(ra -> ra.extent().set(shadowSize, shadowSize)).layerCount(1)
             .pColorAttachments(color).pDepthAttachment(depthAtt);
         beginRendering(cmd, ri);
         GpuMesh terrain = meshes.get("terrain");
