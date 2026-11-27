@@ -651,6 +651,10 @@ public final class IrisPassGraph {
             return isRasterFullscreen(family);
         }
 
+        boolean afterOpaqueGeometry() {
+            return rasterRank(name, family) >= rasterRank("deferred", ProgramName.Family.DEFERRED);
+        }
+
         public List<Integer> drawBuffers() {
             return fragmentTranslation.drawBuffers();
         }

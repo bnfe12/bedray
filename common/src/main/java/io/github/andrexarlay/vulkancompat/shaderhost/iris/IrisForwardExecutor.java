@@ -82,8 +82,8 @@ import java.util.regex.Pattern;
  * targets are the pack's colortex/depthtex/shadowtex set ({@link IrisTargets}); uniforms go through one std140 UBO per pass
  * at {@link IrisUniforms#UBO_BINDING} with canonical offsets. All images stay in GENERAL layout (host convention).
  * <p>
- * Honest fallbacks: a gbuffers program with no geometry source is skipped and logged by name; depthtex1/2 sample depthtex0
- * and shadowtex1 samples shadowtex0 (single depth pass); a custom pack texture whose file is missing/undecodable binds white.
+ * World depth snapshots preserve opaque depth and pre-hand depth. Missing geometry is logged.
+ * The single shadow pass shares depth between shadowtex0 and shadowtex1.
  */
 public final class IrisForwardExecutor implements AutoCloseable {
     /** Only set by the Iris autotest while capturing an intermediate target. */
@@ -101,6 +101,8 @@ public final class IrisForwardExecutor implements AutoCloseable {
     public static final int MAX_PASS_SETS = 64;
     public static final int SHADOW_SIZE = 2048;
     private static final int D32 = VK10.VK_FORMAT_D32_SFLOAT;
+    private static final int OPAQUE_DEPTH_BINDING = 17;
+    private static final int PRE_HAND_DEPTH_BINDING = 18;
     private static final int STRIDE_BYTES = IrisGeometrySource.STRIDE_FLOATS * 4;
 
     /** Matches the translator's emitted shadow-compare sampler declaration to recover its binding per pass. */
@@ -168,6 +170,8 @@ public final class IrisForwardExecutor implements AutoCloseable {
     private RtMemory.Img[] shadowColor;
     private RtMemory.Img white;
     private boolean imagesInitialized;
+    private boolean readsOpaqueDepth;
+    private boolean readsPreHandDepth;
     private int currentFrameSlot = -1;
     private final List<Map<String, GpuMesh>> meshBufRing = new ArrayList<>();
 
@@ -249,6 +253,8 @@ public final class IrisForwardExecutor implements AutoCloseable {
             throw new IllegalArgumentException("graph not successful: " + result.status().detail());
         }
         this.graph = result;
+        readsOpaqueDepth = result.passes().stream().anyMatch(pass -> pass.allSamplerBindings().contains(OPAQUE_DEPTH_BINDING));
+        readsPreHandDepth = result.passes().stream().anyMatch(pass -> pass.allSamplerBindings().contains(PRE_HAND_DEPTH_BINDING));
         this.targets = settings != null ? IrisTargets.create(settings, result.passes()) : null;
         worldSmoothing = targets == null ? null : new IrisWorldUniforms.Smoothing(targets.worldConstants());
         this.customNames.clear();
@@ -558,7 +564,8 @@ public final class IrisForwardExecutor implements AutoCloseable {
             | VK10.VK_IMAGE_USAGE_TRANSFER_DST_BIT;
         depth = new RtMemory.Img[targets.depths().size()];
         for (int i = 0; i < depth.length; i++) {
-            depth[i] = memory.createImage("iris_depthtex" + i, width, height, D32, depthUsage, VK10.VK_IMAGE_ASPECT_DEPTH_BIT);
+            int usageFlags = i == 0 ? depthUsage | VK10.VK_IMAGE_USAGE_TRANSFER_SRC_BIT : depthUsage;
+            depth[i] = memory.createImage("iris_depthtex" + i, width, height, D32, usageFlags, VK10.VK_IMAGE_ASPECT_DEPTH_BIT);
         }
         shadowDepth = new RtMemory.Img[targets.shadowDepths().size()];
         for (int i = 0; i < shadowDepth.length; i++) {
@@ -684,9 +691,20 @@ public final class IrisForwardExecutor implements AutoCloseable {
 
         List<IrisPassGraph.FullPass> passes = graph.passes();
         Inspection inspect = inspection;
+        boolean pendingOpaqueDepth = readsOpaqueDepth;
+        boolean pendingPreHandDepth = readsPreHandDepth;
         for (int i = 0; i < passes.size(); i++) {
             try (MemoryStack stack = MemoryStack.stackPush()) {
                 IrisPassGraph.FullPass pass = passes.get(i);
+                boolean afterOpaque = pass.afterOpaqueGeometry();
+                if (pendingPreHandDepth && (afterOpaque || pass.name().equals("gbuffers_hand"))) {
+                    copyWorldDepth(cmd, stack, depth[2]);
+                    pendingPreHandDepth = false;
+                }
+                if (pendingOpaqueDepth && afterOpaque) {
+                    copyWorldDepth(cmd, stack, depth[1]);
+                    pendingOpaqueDepth = false;
+                }
                 boolean geometryPass = !pass.fullscreen() && pass.family() != ProgramName.Family.SHADOW;
                 GpuMesh geometry = geometryPass ? gpuMeshes.get(meshKey(pass.name())) : null;
                 if (geometryPass && geometry == null) {
@@ -726,6 +744,17 @@ public final class IrisForwardExecutor implements AutoCloseable {
             }
         }
         return true;
+    }
+
+    private void copyWorldDepth(VkCommandBuffer cmd, MemoryStack stack, RtMemory.Img destination) {
+        var region = VkImageCopy.calloc(1, stack);
+        region.srcSubresource().aspectMask(VK10.VK_IMAGE_ASPECT_DEPTH_BIT).layerCount(1);
+        region.dstSubresource().aspectMask(VK10.VK_IMAGE_ASPECT_DEPTH_BIT).layerCount(1);
+        region.extent().set(targets.width(), targets.height(), 1);
+        VkBarriers.fullMemoryBarrier(cmd);
+        VK10.vkCmdCopyImage(cmd, depth[0].image, VK10.VK_IMAGE_LAYOUT_GENERAL,
+            destination.image, VK10.VK_IMAGE_LAYOUT_GENERAL, region);
+        VkBarriers.fullMemoryBarrier(cmd);
     }
 
     private void inspectTarget(VkCommandBuffer cmd, MemoryStack stack, FrameInputs in, int target) {
@@ -898,7 +927,9 @@ public final class IrisForwardExecutor implements AutoCloseable {
             return mipmapped ? image.fullView : image.baseView;
         }
         return switch (binding) {
-            case 1, 17, 18 -> depth[0].view;
+            case 1 -> depth[0].view;
+            case OPAQUE_DEPTH_BINDING -> depth[1].view;
+            case PRE_HAND_DEPTH_BINDING -> depth[2].view;
             case 19, 20 -> shadowDepth[0].view;
             case 21 -> shadowColor[0].view;
             case 22 -> shadowColor[1].view;
@@ -927,7 +958,7 @@ public final class IrisForwardExecutor implements AutoCloseable {
         VkWriteDescriptorSet.Buffer writes = VkWriteDescriptorSet.calloc(bindings.size() + 1, stack);
         int i = 0;
         for (int b : bindings) {
-            boolean depth = b == 1 || b == 17 || b == 18 || b == 19 || b == 20;
+            boolean depth = b == 1 || b == OPAQUE_DEPTH_BINDING || b == PRE_HAND_DEPTH_BINDING || b == 19 || b == 20;
             boolean mips = mipmapped.contains(colorTargetForBinding(b));
             long sampler = shadow.contains(b) ? compareSampler : depth ? nearestSampler : mips ? mipSampler : linearSampler;
             imgs.get(i).sampler(sampler).imageView(viewForBinding(b, in, mips))
@@ -987,8 +1018,9 @@ public final class IrisForwardExecutor implements AutoCloseable {
         }
         range.get(0).aspectMask(VK10.VK_IMAGE_ASPECT_DEPTH_BIT);
         var depthClear = VkClearDepthStencilValue.calloc(stack).depth(1f).stencil(0);
-        for (RtMemory.Img image : depth) {
-            VK10.vkCmdClearDepthStencilImage(cmd, image.image, VK10.VK_IMAGE_LAYOUT_GENERAL, depthClear, range);
+        int depthClearCount = initial ? depth.length : 1;
+        for (int i = 0; i < depthClearCount; i++) {
+            VK10.vkCmdClearDepthStencilImage(cmd, depth[i].image, VK10.VK_IMAGE_LAYOUT_GENERAL, depthClear, range);
         }
         for (RtMemory.Img image : shadowDepth) {
             VK10.vkCmdClearDepthStencilImage(cmd, image.image, VK10.VK_IMAGE_LAYOUT_GENERAL, depthClear, range);
