@@ -170,7 +170,6 @@ public final class IrisForwardExecutor implements AutoCloseable {
     private long[][][] boundSamplerViews;
     private boolean[][] uniformDescriptorWritten;
     private RtMemory.Buf[][] uboBufs;
-    private int maxSamplerBinding = 26;
 
     private IrisImage[][] colortex;
     private RtMemory.Img[] depth;
@@ -286,16 +285,15 @@ public final class IrisForwardExecutor implements AutoCloseable {
                 throw new IllegalArgumentException("unsupported pack expression: " + u.getMessage(), u);
             }
         }
-        int max = 26;
+        Set<Integer> samplerBindings = new TreeSet<>();
         passSamplerBindings = new int[passCount][];
         for (int i = 0; i < passCount; i++) {
             int[] bindings = result.passes().get(i).allSamplerBindings().stream().mapToInt(Integer::intValue).sorted().toArray();
             passSamplerBindings[i] = bindings;
             for (int binding : bindings) {
-                max = Math.max(max, binding);
+                samplerBindings.add(binding);
             }
         }
-        this.maxSamplerBinding = max;
         if (device == null) {
             return;
         }
@@ -303,10 +301,11 @@ public final class IrisForwardExecutor implements AutoCloseable {
         destroyPassResources();
         try (MemoryStack stack = MemoryStack.stackPush()) {
             LongBuffer p = stack.mallocLong(1);
-            int samplerCount = maxSamplerBinding + 1;
+            int samplerCount = samplerBindings.size();
             VkDescriptorSetLayoutBinding.Buffer bindings = VkDescriptorSetLayoutBinding.calloc(samplerCount + 1, stack);
-            for (int i = 0; i < samplerCount; i++) {
-                bindings.get(i).binding(i)
+            int samplerIndex = 0;
+            for (int binding : samplerBindings) {
+                bindings.get(samplerIndex++).binding(binding)
                     .descriptorType(VK10.VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER)
                     .descriptorCount(1)
                     .stageFlags(VK10.VK_SHADER_STAGE_VERTEX_BIT | VK10.VK_SHADER_STAGE_FRAGMENT_BIT);
@@ -327,10 +326,12 @@ public final class IrisForwardExecutor implements AutoCloseable {
             pipelineLayout = p.get(0);
 
             int totalSets = Math.multiplyExact(FRAME_SLOTS, passCount);
-            VkDescriptorPoolSize.Buffer sizes = VkDescriptorPoolSize.calloc(2, stack);
-            sizes.get(0).type(VK10.VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER)
-                .descriptorCount(Math.multiplyExact(totalSets, samplerCount));
-            sizes.get(1).type(VK10.VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER).descriptorCount(totalSets);
+            VkDescriptorPoolSize.Buffer sizes = VkDescriptorPoolSize.calloc(samplerCount == 0 ? 1 : 2, stack);
+            sizes.get(0).type(VK10.VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER).descriptorCount(totalSets);
+            if (samplerCount != 0) {
+                sizes.get(1).type(VK10.VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER)
+                    .descriptorCount(Math.multiplyExact(totalSets, samplerCount));
+            }
             VkDescriptorPoolCreateInfo pi = VkDescriptorPoolCreateInfo.calloc(stack).sType$Default()
                 .maxSets(totalSets).pPoolSizes(sizes);
             RtFailure.check(VK10.vkCreateDescriptorPool(device, pi, null, p), "iris_fwd_pool");
@@ -366,7 +367,7 @@ public final class IrisForwardExecutor implements AutoCloseable {
             throw t;
         }
         LOGGER.info("[VKB-IRIS] forward executor: {} pipelines, {} samplers, UBO {} bytes",
-            result.passes().size(), maxSamplerBinding + 1, IrisUniforms.UBO_LAYOUT.bytes());
+            result.passes().size(), samplerBindings.size(), IrisUniforms.UBO_LAYOUT.bytes());
     }
 
     private void destroyPassResources() {
