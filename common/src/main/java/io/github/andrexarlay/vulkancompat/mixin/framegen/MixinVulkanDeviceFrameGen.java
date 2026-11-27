@@ -1,8 +1,11 @@
 package io.github.andrexarlay.vulkancompat.mixin.framegen;
 
+import io.github.andrexarlay.vulkancompat.rtx.WorldTargetManager;
 import io.github.andrexarlay.vulkancompat.rtx.framegen.FrameGenRuntime;
 import io.github.andrexarlay.vulkancompat.rtx.framegen.StreamlineBootstrap;
+import io.github.andrexarlay.vulkancompat.rtx.raytracing.VulkanCapabilityChecker;
 import io.github.andrexarlay.vulkancompat.rtx.upscaler.dlss.DlssRuntime;
+import org.slf4j.LoggerFactory;
 import org.spongepowered.asm.mixin.Mixin;
 import org.spongepowered.asm.mixin.injection.At;
 import org.spongepowered.asm.mixin.injection.Inject;
@@ -17,12 +20,20 @@ public abstract class MixinVulkanDeviceFrameGen {
     @Inject(method = "close", at = @At("HEAD"))
     private void vkb$shutdownStreamline(CallbackInfo ci) {
         var device = (com.mojang.renderpearl.backend.vulkan.VulkanDevice) (Object) this;
-        io.github.andrexarlay.vulkancompat.rtx.WorldTargetManager.retireNeuralRenderingForDevice(device);
-        DlssRuntime.onDeviceClose(device, StreamlineBootstrap.isReady());
+        boolean sharedWithStreamline = StreamlineBootstrap.isReady();
+        WorldTargetManager.retireNeuralRenderingForDevice(device);
         io.github.andrexarlay.vulkancompat.shaderhost.customrt.CustomRtStage.onDeviceClose(device);
         io.github.andrexarlay.vulkancompat.shaderhost.iris.IrisRenderBridge.onDeviceClose(device);
         io.github.andrexarlay.vulkancompat.compute.ComputeRenderBridge.onDeviceClose(device);
         io.github.andrexarlay.vulkancompat.rtx.debug.PerfMonitor.onDeviceClose(device.vkDevice());
         FrameGenRuntime.onDeviceClose();
+        if (VulkanCapabilityChecker.getVulkanDevice() == device) {
+            try {
+                WorldTargetManager.destroyTargetsForShutdown();
+            } catch (RuntimeException | LinkageError failure) {
+                LoggerFactory.getLogger("Bedray/VulkanDevice").error("World target retirement failed during device close", failure);
+            }
+        }
+        DlssRuntime.onDeviceClose(device, sharedWithStreamline);
     }
 }
