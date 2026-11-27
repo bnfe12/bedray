@@ -451,6 +451,11 @@ public final class IrisRenderBridge {
         uniforms.put("previousCameraPosition", new float[] {camX, camY, camZ});
 
         Minecraft mc = Minecraft.getInstance();
+        float partialTick = mc.getDeltaTracker().getGameTimeDeltaPartialTick(false);
+        float cloudHeight = mc.gameRenderer.mainCamera().attributeProbe().getValue(
+            net.minecraft.world.attribute.EnvironmentAttributes.CLOUD_HEIGHT, partialTick);
+        uniforms.put("cloudHeight", new float[] {cloudHeight});
+        uniforms.put("isElytraFlying", new float[] {mc.player != null && mc.player.isFallFlying() ? 1f : 0f});
         AbstractTexture atlas = mc.getTextureManager().getTexture(TextureAtlas.LOCATION_BLOCKS);
         var atlasTextureView = atlas == null ? null : atlas.getTextureView();
         long atlasView = WorldTargetManager.extractVkImageView(atlasTextureView);
