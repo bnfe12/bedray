@@ -14,10 +14,9 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 class IrisGbGlslTranslatorTest {
 
     @Test
-    void vertexAttributesMapToLocationsAndMatricesToUbo() {
+    void vertexAttributesMapToLocationsAndMatricesToUbo() throws SpirvCompiler.SpirvCompileException {
         String vs = """
             #version 120
-            attribute vec3 vaPosition;
             attribute vec4 vaColor;
             attribute vec2 vaUV0;
             uniform mat4 modelViewMatrix;
@@ -37,6 +36,8 @@ class IrisGbGlslTranslatorTest {
         assertTrue(r.source().contains("uniform VkbIrisUbo"));
         assertTrue(r.source().contains("mat4 modelViewMatrix"));
         assertTrue(r.source().contains("mat4 projectionMatrix"));
+        assertTrue(SpirvCompiler.isValidSpirv(SpirvCompiler.compile(r.source(),
+            IrisGlslTranslator.Stage.VERTEX, "gbuffers_terrain.vsh")));
     }
 
     @Test

@@ -342,7 +342,7 @@ public final class IrisGbGlslTranslator {
                 code = code.replaceAll("\\bvaUV0\\b", "vkb_corner()");
             }
         } else {
-            if (code.matches("(?s).*\\bftransform\\s*\\(\\s*\\).*") || code.matches("(?s).*\\bgl_Vertex\\b.*")) {
+            if (code.matches("(?s).*\\bftransform\\s*\\(\\s*\\).*") || code.matches("(?s).*\\b(?:gl_Vertex|vaPosition)\\b.*")) {
                 neededAttrs.add("vaPosition");
             }
             if (code.matches("(?s).*\\bgl_MultiTexCoord0\\b.*")) {
