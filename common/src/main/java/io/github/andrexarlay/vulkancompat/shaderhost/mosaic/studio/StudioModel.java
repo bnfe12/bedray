@@ -729,7 +729,7 @@ final class StudioModel {
             if (!existed) save(false);
             doc.dirty = false;
             say((existed ? "Material " : "New material for ") + StudioLibrary.id(entry) + ": edit the nodes, Live writes it to "
-                + StudioLibrary.MATERIAL_PACK + " and the game reloads it", StudioUi.OK);
+                + StudioUi.settings.materialPackName() + " and the game reloads it", StudioUi.OK);
         } catch (Exception e) {
             say("Could not start the material: " + e.getMessage(), StudioUi.BAD);
         }
@@ -885,7 +885,7 @@ final class StudioModel {
                     Path link = game.resolve("bedray-studio");
                     Files.createDirectories(link);
                     Path tmp = link.resolve("materials.json.tmp");
-                    Files.writeString(tmp, "{\"reload\": " + System.currentTimeMillis() + ", \"pack\": \"" + StudioLibrary.MATERIAL_PACK + "\"}",
+                    Files.writeString(tmp, "{\"reload\": " + System.currentTimeMillis() + ", \"pack\": \"" + StudioUi.settings.materialPackName() + "\"}",
                         StandardCharsets.UTF_8);
                     Files.move(tmp, link.resolve("materials.json"), java.nio.file.StandardCopyOption.REPLACE_EXISTING,
                         java.nio.file.StandardCopyOption.ATOMIC_MOVE);

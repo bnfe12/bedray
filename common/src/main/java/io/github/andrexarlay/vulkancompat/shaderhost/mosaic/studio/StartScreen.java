@@ -304,7 +304,7 @@ final class StartScreen extends JFrame {
         c.add(heading(hello, "Shaders, renderers and materials for Bedray - pick up a project or start a new one."));
         c.add(Box.createVerticalStrut(20));
         boolean session = !StudioUi.settings.openTabs.isEmpty();
-        int count = session ? 5 : 4;
+        int count = session ? 6 : 5;
         // as many tiles in a row as the window has room for (at least 170 px each), the rest wrap
         JPanel actions = new JPanel(new GridLayout(1, count, 14, 0)) {
             @Override public void doLayout() {
@@ -338,6 +338,10 @@ final class StartScreen extends JFrame {
         actions.add(new Action("New project", "From a template", "plus", new Color(0x4F8BF0), this::newProject));
         actions.add(new Action("Open", "A folder or file", "folder", new Color(0xD69A3C), this::openOther));
         actions.add(new Action("Clone", "From GitHub", "branch", new Color(0x8B6FD8), this::cloneProject));
+        actions.add(new Action("Play", "Packs and a world", "play", new Color(0x7FB069), () -> {
+            StartScreen self = this;
+            LaunchDialog.open(self, gameDir(), StudioUi.settings.launchShaderPack.isBlank() ? null : StudioUi.settings.launchShaderPack, msg -> { });
+        }));
         actions.add(new Action("Blank", "No project", "page", new Color(0x3FAE86), () -> finish(null)));
         actions.setBorder(new EmptyBorder(0, 16, 0, 0));
         actions.setAlignmentX(0);
@@ -810,6 +814,9 @@ final class StartScreen extends JFrame {
                 g.drawLine(cx - 3, cy - 3, cx + 3, cy - 3);
                 g.drawLine(cx - 3, cy + 1, cx + 3, cy + 1);
             }
+            case "play" -> {
+                g.fillPolygon(new int[] {cx - 4, cx - 4, cx + 7}, new int[] {cy - 7, cy + 7, cy}, 3);
+            }
             case "gear" -> {
                 g.drawOval(cx - 5, cy - 5, 10, 10);
                 for (int i = 0; i < 8; i++) {
@@ -1069,6 +1076,8 @@ final class StartScreen extends JFrame {
             }
             reload();
         });
+        m.addSeparator();
+        item(m, "Play with this pack...", () -> LaunchDialog.open(this, gameDir(), p.dir.getFileName().toString(), msg -> { }));
         m.addSeparator();
         item(m, "Prepare for GitHub (README, workflow, licence)...", () -> {
             prepareDialog(this, p);

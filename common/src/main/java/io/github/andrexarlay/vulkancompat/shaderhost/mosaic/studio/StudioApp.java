@@ -210,6 +210,11 @@ final class StudioApp {
                 if (ps != null) ss.setSize(Integer.parseInt(ps.split("x")[0]), Integer.parseInt(ps.split("x")[1]));
                 ss.setVisible(true);
                 if (shotStart.equals("settings")) ss.openSettings();
+                if (shotStart.equals("play")) {
+                    Timer pl = new Timer(800, e2 -> LaunchDialog.open(ss, Path.of(System.getProperty("mosaic.selfshot.gameDir", ".")), null, m -> { }));
+                    pl.setRepeats(false);
+                    pl.start();
+                }
                 if (shotStart.equals("peek")) { // hover the first card: its Peek window
                     Timer pk = new Timer(1500, e2 -> {
                         java.util.List<Component> all = new java.util.ArrayList<>();
@@ -374,6 +379,8 @@ final class StudioApp {
         })));
         project.addSeparator();
         project.add(item("Prepare for GitHub...", () -> withProject(p -> StartScreen.prepareDialog(main, p))));
+        f.add(item("Play (shader pack, resource packs, world)...", this::runGame));
+        f.add(item("Materials go into...", this::chooseMaterialPack));
         project.add(item("Publish to GitHub...", () -> withProject(p -> StartScreen.publishDialog(main, p, null))));
         project.add(item("Update from GitHub", () -> withProject(p -> StartScreen.runLogged(main, "Update from GitHub", out -> ProjectGit.refresh(p, out),
             () -> openFile(ProjectInfo.graphOf(p.dir))))));
@@ -983,6 +990,46 @@ final class StudioApp {
 
     /** Starts the game command from the settings (asks for it the first time). */
     void runGame() {
+        // Play: pick the shader pack (the open project first), resource packs and the world, then start the game
+        Path graph = model.shaderFile != null ? model.shaderFile : model.doc.file;
+        Path pack = graph == null ? null : ProjectInfo.packOf(graph);
+        boolean started = LaunchDialog.open(main, StudioLibrary.gameDir(model), pack == null ? null : pack.getFileName().toString(),
+            msg -> model.say(msg + "   (Game view shows its frames once the pack is live)", OK));
+        if (started && model.doc.dirty && model.doc.file != null) model.save(false);
+    }
+
+    /** Which resource pack materials are saved into: one of the game folder's, or a new one. */
+    void chooseMaterialPack() {
+        Path gd = StudioLibrary.gameDir(model);
+        java.util.List<String> names = new java.util.ArrayList<>();
+        if (gd != null && Files.isDirectory(gd.resolve("resourcepacks")))
+            try (var st = Files.list(gd.resolve("resourcepacks"))) {
+                st.filter(Files::isDirectory).forEach(p -> names.add(p.getFileName().toString()));
+            } catch (Exception ignored) { }
+        if (!names.contains(settings.materialPackName())) names.add(0, settings.materialPackName());
+        names.add("New resource pack...");
+        Object pick = JOptionPane.showInputDialog(main, "Materials are saved into this resource pack" + (gd == null ? " (the game folder is not chosen: ~/.bedray/studio)" : ""),
+            "Materials go into", JOptionPane.PLAIN_MESSAGE, null, names.toArray(), settings.materialPackName());
+        if (pick == null) return;
+        String name = pick.toString();
+        if (name.equals("New resource pack...")) {
+            name = JOptionPane.showInputDialog(main, "Name of the new resource pack", "My materials");
+            if (name == null || name.isBlank()) return;
+            name = name.trim().replaceAll("[\\/:*?\"<>|]", "_");
+        }
+        settings.materialPack = name;
+        saveSettings();
+        try {
+            StudioLibrary.ensurePack(StudioLibrary.materialPack(model));
+        } catch (Exception ex) {
+            model.say("Could not make the pack: " + ex.getMessage(), BAD);
+            return;
+        }
+        model.say("Materials now go into " + name + "  (" + StudioLibrary.materialPack(model) + ")", OK);
+    }
+
+    /** The old direct start: the command from Settings > Game, asked for the first time. */
+    void runGameCommand() {
         String cmd = settings.gameCommand;
         if (cmd == null || cmd.isBlank()) {
             Path prism = findPrism();

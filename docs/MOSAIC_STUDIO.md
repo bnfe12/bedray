@@ -51,6 +51,14 @@ or a thumbnail of the preview is kept until you choose one).
   private or public repository of your account.
 - **Update from GitHub**: `git pull`, then the repository's description, topics and owner into the card. **Clone from
   GitHub** does the same for a repository you name.
+- **Play** (start screen tile, a project card's menu, File > Play, Run game): pick the shader pack (the open project
+  first), the resource packs to turn on (materials), the world to open or a server, full screen; Play writes the shader
+  pack into `config/bedray-mosaic.properties` (Bedray runs it when no `-Dbedray.customrt` is given), the packs and full
+  screen into `options.txt` (backed up once to `options.txt.mosaic-backup`) and starts the instance's launcher (Freesm,
+  Prism, PolyMC, MultiMC: `--launch`, `--world`, `--server`) or the command of Settings > Game. When the instance forces a
+  pack with `-Dbedray.customrt`, Play offers to remove it (instance.cfg backed up once).
+- **Materials go into** (File menu): the resource pack materials are saved into - one of the game folder's or a new one
+  (default Mosaic Materials). Shader projects stay in `shaderpacks/`.
 - **Licence**: None, MIT, Apache-2.0, MPL-2.0, GPL-3.0, LGPL-3.0, CC-BY-4.0, CC-BY-SA-4.0, CC-BY-NC-4.0 or CC0-1.0, each
   with a line on what it allows. LICENSE gets your name, the year, the SPDX id and the full text (shipped with Bedray; LGPL
   also writes COPYING). The README says the pack is not an official Minecraft product.

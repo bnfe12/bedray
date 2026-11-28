@@ -66,7 +66,7 @@ final class StudioLibrary {
     /** Resource pack the studio writes materials into (inside the game folder when known). */
     static Path materialPack(StudioModel model) {
         Path g = gameDir(model);
-        return (g != null ? g.resolve("resourcepacks") : home().resolve(".bedray").resolve("studio")).resolve(MATERIAL_PACK);
+        return (g != null ? g.resolve("resourcepacks") : home().resolve(".bedray").resolve("studio")).resolve(StudioUi.settings == null ? MATERIAL_PACK : StudioUi.settings.materialPackName());
     }
 
     static void ensurePack(Path pack) throws java.io.IOException {
@@ -332,7 +332,7 @@ final class StudioLibrary {
     static List<Source> sources(StudioModel model) {
         List<Source> out = new ArrayList<>();
         Path pack = materialPack(model);
-        out.add(new Source("project:" + pack, "Project: " + MATERIAL_PACK, pack, Kind.PROJECT));
+        out.add(new Source("project:" + pack, "Project: " + pack.getFileName(), pack, Kind.PROJECT));
         Instance inst = currentInstance(model);
         List<Source> jars = vanillaJars();
         if (inst != null && inst.version() != null) {
@@ -352,7 +352,7 @@ final class StudioLibrary {
         if (g != null)
             each(g.resolve("resourcepacks"), p -> {
                 String n = p.getFileName().toString();
-                if (n.equals(MATERIAL_PACK)) return;
+                if (n.equals(MATERIAL_PACK) || (StudioUi.settings != null && n.equals(StudioUi.settings.materialPackName()))) return;
                 if (Files.isDirectory(p.resolve("assets")) || n.toLowerCase(Locale.ROOT).endsWith(".zip"))
                     out.add(new Source("pack:" + p, "Pack: " + n.replaceAll("(?i)\\.zip$", ""), p, Kind.PACK));
             });

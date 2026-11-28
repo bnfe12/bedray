@@ -211,9 +211,28 @@ public final class CustomRtStage {
 
     private CustomRtStage() {}
 
+    /** The file Mosaic Studio's Play dialog writes: the shader pack to run when no -Dbedray.customrt is given. */
+    public static final String LAUNCH_FILE = "config/bedray-mosaic.properties";
+
+    /** {@code shaderPack} of {@link #LAUNCH_FILE}, or null (no file, empty, or unreadable). */
+    static String launchChoice(Path gameDir) {
+        if (gameDir == null) return null;
+        Path f = gameDir.resolve(LAUNCH_FILE);
+        if (!Files.isRegularFile(f)) return null;
+        java.util.Properties p = new java.util.Properties();
+        try (java.io.Reader r = Files.newBufferedReader(f, java.nio.charset.StandardCharsets.UTF_8)) {
+            p.load(r);
+        } catch (java.io.IOException e) {
+            return null;
+        }
+        String v = p.getProperty("shaderPack", "").trim();
+        return v.isEmpty() ? null : v;
+    }
+
     /** Early bootstrap: compile and validate; no device work. */
     public static synchronized void bootstrap(Path gameDir) {
         String name = System.getProperty(PACK_PROPERTY);
+        if (name == null || name.isBlank()) name = launchChoice(gameDir);
         if (name == null || name.isBlank()) return;
         pack = name.trim();
         try {

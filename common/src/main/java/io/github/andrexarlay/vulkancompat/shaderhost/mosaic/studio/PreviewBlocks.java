@@ -93,7 +93,7 @@ final class PreviewBlocks {
             } catch (Exception ignored) {
                 // no options.txt: vanilla only
             }
-            Path mosaic = gameDir.resolve("resourcepacks").resolve(StudioLibrary.MATERIAL_PACK);
+            Path mosaic = gameDir.resolve("resourcepacks").resolve(StudioUi.settings == null ? StudioLibrary.MATERIAL_PACK : StudioUi.settings.materialPackName());
             if (Files.isDirectory(mosaic) && out.stream().noneMatch(p -> p.path().equals(mosaic))) out.add(0, new Pack(mosaic, false));
         }
         try {

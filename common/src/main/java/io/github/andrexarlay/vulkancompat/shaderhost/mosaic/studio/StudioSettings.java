@@ -128,6 +128,12 @@ public final class StudioSettings {
     public java.util.Map<String, java.util.List<String>> keys = new java.util.LinkedHashMap<>();
     /** Command that starts Minecraft with Bedray (for example a Prism Launcher --launch call); empty = ask. */
     public String gameCommand = "";
+    /** Play: the last choice (shader pack, world or server). */
+    public String launchShaderPack = "", launchWorld = "", launchServer = "";
+    /** The resource pack the studio saves materials into (inside the game folder's resourcepacks). */
+    public String materialPack = "Mosaic Materials";
+
+    String materialPackName() { return materialPack == null || materialPack.isBlank() ? "Mosaic Materials" : materialPack.trim(); }
     /** Title-bar buttons: AUTO draws traffic lights on macOS and the Mosaic set elsewhere. */
     public enum WindowButtons {
         AUTO("Match the system"), MOSAIC("Mosaic (right)"), MAC("Traffic lights (left)");
