@@ -171,9 +171,9 @@ public final class IrisGbGlslTranslator {
                             usesRenderStage = true;
                         } else if (type.startsWith("sampler") || type.startsWith("isampler") || type.startsWith("usampler")
                             || type.startsWith("image")) {
-                            Integer b = IrisUniforms.GB_SAMPLERS.get(name);
+                            Integer b = type.equals("sampler2D") ? customSamplers.get(name) : null;
                             if (b == null) {
-                                b = customSamplers.get(name);
+                                b = IrisUniforms.GB_SAMPLERS.get(name);
                             }
                             boolean okType = type.equals("sampler2D") || type.equals("sampler2DShadow") || type.equals("sampler3D");
                             if (b != null && okType) {

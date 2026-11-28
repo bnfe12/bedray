@@ -26,6 +26,10 @@ In the Overworld, the host draws the game's stars through `gbuffers_skybasic` an
 `gbuffers_skytextured`. The pack receives the `STARS`, `SUN` or `MOON` render stage for each draw and can
 toggle these elements through `shaders.properties`. The pack's sky shaders control what appears on screen.
 
+The raster host loads pack PNGs referenced by `texture.<stage>.<sampler>` for that stage, including `final`
+for `texture.composite.*`. The `texture.noise` PNG supplies `noisetex` when the stage has no override.
+An adjacent `.mcmeta` sets image filtering (`blur`) and edge behavior (`clamp`).
+
 Developer builds can try `-Dbedray.iris.dlss=true` with DLSS selected in Bedray and the pack's own TAA
 disabled in its sibling `<pack filename>.txt`. Set `TAA=false` for BSL 10.1.8 or `TAA_DEFINE=0` for
 Complementary Reimagined r5.9.3. DLSS uses its own jitter and accumulation, reverse-Z depth from the

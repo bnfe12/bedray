@@ -14,7 +14,7 @@ import java.util.Map;
 import java.util.Set;
 
 /**
- * Decodes a pack's custom texture images (shaders.properties {@code texture.*} / {@code texture.composite.*}) into RGBA8
+ * Decodes a pack's custom texture images (shaders.properties {@code texture.*}) into RGBA8
  * pixels the forward executor uploads to sampled views. Paths resolve relative to the pack's shaders root. A declared file
  * that is missing or undecodable is omitted (the executor binds its white fallback), never faked.
  */
@@ -34,8 +34,9 @@ public final class IrisCustomTextures {
     public static Map<String, Pixels> load(PackSource src, String shadersRoot, IrisPackSettings settings) {
         Map<String, Pixels> out = new LinkedHashMap<>();
         Set<String> entries = Set.copyOf(src.entries());
-        for (String name : settings.customTextureNames()) {
-            String spec = settings.customTexture(name);
+        for (var directive : settings.customTextureDirectives().entrySet()) {
+            String name = directive.getKey();
+            String spec = directive.getValue();
             if (spec == null || spec.isBlank()) {
                 continue;
             }

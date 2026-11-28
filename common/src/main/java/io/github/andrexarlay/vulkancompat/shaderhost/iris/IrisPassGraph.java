@@ -798,7 +798,7 @@ public final class IrisPassGraph {
                 ? Integer.compare(passNumber(a), passNumber(b)) : a.compareTo(b);
         });
 
-        Map<String, Integer> customSamplers = IrisUniforms.customTextureBindings(settings.customTextureNames());
+        Map<String, Integer> textureBindings = IrisUniforms.customTextureBindings(settings.customTextureDirectives().keySet());
         IrisUniformBlock.Layout exprLayout = IrisUniformBlock.layout(settings.expressionUniforms());
         Map<String, String> defines = IrisStandardMacros.rasterMacros();
         Map<String, String> options = settings.options();
@@ -829,6 +829,7 @@ public final class IrisPassGraph {
 
             boolean fullscreen = isRasterFullscreen(family);
             boolean shadow = family == ProgramName.Family.SHADOW;
+            Map<String, Integer> customSamplers = textureBindingsForPass(settings, textureBindings, family);
             Map<String, Integer> varyingLocations = new LinkedHashMap<>();
             IrisGbGlslTranslator.Result vResult = IrisGbGlslTranslator.translate(expandedVsh, IrisGlslTranslator.Stage.VERTEX,
                 varyingLocations, prog + ".vsh", fullscreen, shadow, customSamplers, exprLayout);
@@ -875,6 +876,31 @@ public final class IrisPassGraph {
         }
         return new FullResult(true, ShaderHostStatus.of(ShaderHostKind.IRIS, ShaderHostState.READY,
             "all " + passes.size() + " raster-core passes (" + ordered + ") translated and compiled to SPIR-V"), passes, skipped);
+    }
+
+    private static Map<String, Integer> textureBindingsForPass(IrisPackSettings settings, Map<String, Integer> bindings,
+                                                               ProgramName.Family family) {
+        String stage = switch (family) {
+            case GBUFFERS, SHADOW -> "gbuffers";
+            case FINAL -> "composite";
+            default -> family.name().toLowerCase(java.util.Locale.ROOT);
+        };
+        Map<String, Integer> active = new LinkedHashMap<>();
+        for (var entry : bindings.entrySet()) {
+            String key = entry.getKey();
+            if (key.indexOf('.') == -1) active.put(key, entry.getValue());
+        }
+        String prefix = stage + ".";
+        for (var entry : bindings.entrySet()) {
+            String key = entry.getKey();
+            if (key.startsWith(prefix)) {
+                String sampler = key.substring(prefix.length());
+                if (settings.customTexturePixels(key) != null || !IrisUniforms.GB_SAMPLERS.containsKey(sampler)) {
+                    active.put(sampler, entry.getValue());
+                }
+            }
+        }
+        return active;
     }
 
     private static boolean isRasterFullscreen(ProgramName.Family family) {

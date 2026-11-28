@@ -307,17 +307,15 @@ public final class IrisPackSettings {
         return v.isEmpty() ? null : v.get(v.size() - 1);
     }
 
-    /** Sampler names the pack binds to custom texture files (texture.* / texture.composite.* keys), sorted. */
-    public java.util.Set<String> customTextureNames() {
-        java.util.Set<String> names = new java.util.TreeSet<>();
+    /** Texture directives indexed by the sampler, including the stage prefix when present. */
+    public Map<String, String> customTextureDirectives() {
+        Map<String, String> directives = new java.util.TreeMap<>();
         for (String key : props.keys()) {
-            if (key.startsWith("texture.composite.")) {
-                names.add(key.substring("texture.composite.".length()));
-            } else if (key.startsWith("texture.")) {
-                names.add(key.substring("texture.".length()));
+            if (key.startsWith("texture.")) {
+                directives.put(key.substring("texture.".length()), props.all(key).getLast());
             }
         }
-        return names;
+        return directives;
     }
 
     /** Decoded RGBA8 pixels of a pack custom texture, or null when its file is missing/undecodable (executor binds white). */

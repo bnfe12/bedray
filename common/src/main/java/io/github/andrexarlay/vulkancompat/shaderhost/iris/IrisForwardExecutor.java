@@ -285,8 +285,12 @@ public final class IrisForwardExecutor implements AutoCloseable {
         worldSmoothing = targets == null ? null : new IrisWorldUniforms.Smoothing(targets.worldConstants());
         this.customNames.clear();
         if (settings != null) {
-            IrisUniforms.customTextureBindings(settings.customTextureNames())
-                .forEach((name, binding) -> customNames.put(binding, name));
+            Set<Integer> usedBindings = new LinkedHashSet<>();
+            for (var pass : result.passes()) usedBindings.addAll(pass.allSamplerBindings());
+            IrisUniforms.customTextureBindings(settings.customTextureDirectives().keySet())
+                .forEach((name, binding) -> {
+                    if (usedBindings.contains(binding)) customNames.put(binding, name);
+                });
         }
         this.shadowSamplerBindings.clear();
         for (IrisPassGraph.FullPass pass : result.passes()) {
@@ -645,6 +649,9 @@ public final class IrisForwardExecutor implements AutoCloseable {
                 VK10.VK_FORMAT_R8G8B8A8_UNORM, VK10.VK_IMAGE_USAGE_SAMPLED_BIT | VK10.VK_IMAGE_USAGE_TRANSFER_DST_BIT));
             if (e.getKey() == IrisUniforms.GB_NOISE_BINDING) {
                 LOGGER.info("[VKB-IRIS] pack noisetex {}x{} blur={} clamp={}", px.width(), px.height(), px.blur(), px.clamp());
+            } else if (e.getValue().contains(".") && loggedSkips.add("texture:" + e.getValue())) {
+                LOGGER.info("[VKB-IRIS] pack texture {} {}x{} blur={} clamp={}", e.getValue(),
+                    px.width(), px.height(), px.blur(), px.clamp());
             }
         }
         imagesInitialized = false;
