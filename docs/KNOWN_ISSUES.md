@@ -53,7 +53,7 @@ more may be wrong, on other GPUs, drivers and systems (AMD Radeon and Intel Arc 
 * DLSS RR sharpness has no effect (the vendor call is a no-op). RR render preset D/E/F and NRD ReLAX have no A/B numbers yet.
 * A report of a see-through triangle at distant stairs is localized (not fixed): [notes](VERIFICATION_LOG.md).
 * The Bedray page did not appear in one owner instance with the Sodium version matrix change; it is unexplained and accepted for now. Sodium builds 0.9.2 to 0.9.3-beta.5 are only compile/contract checked.
-* The experimental pack-level raster host rendered the original BSL 10.1.8 and Complementary Reimagined r5.9.3 ZIPs in Fabric 26.3 Overworld tests. Clouds, textured sky and several other geometry passes need their own draw sources. Pack item IDs are supplied for captured stack models. Armor trim IDs still need a capture path. See the [launch flags](IRIS_VULKAN.md#running-an-original-pack).
+* The experimental pack-level raster host rendered the original BSL 10.1.8 and Complementary Reimagined r5.9.3 ZIPs in Fabric 26.3 Overworld tests. It supplies the game's sun and moon sprites and star mesh to the pack's sky shaders. Vanilla clouds, the sunrise and sunset overlay, and End sky effects still need draw sources. Visual parity with Iris remains unverified. Pack item IDs are supplied for captured stack models. Armor trim IDs still need a capture path. See the [launch flags](IRIS_VULKAN.md#running-an-original-pack).
 * Native 1080p/60 FPS on the test machine is a target, not a measured result.
 * A full `:common:test` run at an earlier base recorded 19 pre-existing failures (Slang shader contracts, a denoiser lifetime test, motion-vector stability and a settings preview); the current count is not re-measured here.
 

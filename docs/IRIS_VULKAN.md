@@ -22,6 +22,10 @@ The raster host takes `depthtex1` before translucent geometry and `depthtex2` be
 `item.properties` IDs are applied to the index ranges of captured item stack draws. For spatial scaling the
 isolated world target carries the pack's final color into the Bedray upscaler.
 
+In the Overworld, the host draws the game's stars through `gbuffers_skybasic` and the sun and moon through
+`gbuffers_skytextured`. The pack receives the `STARS`, `SUN` or `MOON` render stage for each draw and can
+toggle these elements through `shaders.properties`. The pack's sky shaders control what appears on screen.
+
 Developer builds can try `-Dbedray.iris.dlss=true` with DLSS selected in Bedray and the pack's own TAA
 disabled in its sibling `<pack filename>.txt`. Set `TAA=false` for BSL 10.1.8 or `TAA_DEFINE=0` for
 Complementary Reimagined r5.9.3. DLSS uses its own jitter and accumulation, reverse-Z depth from the
