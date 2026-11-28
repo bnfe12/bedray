@@ -1,5 +1,6 @@
 package io.github.andrexarlay.vulkancompat.shaderhost.pack;
 
+import io.github.andrexarlay.vulkancompat.shaderhost.glsl.IrisUniforms;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
@@ -47,6 +48,7 @@ class IrisCustomTexturesTest {
             put(z, "shaders/shaders.properties",
                 "texture.noise=tex/noise.png\ntexture.composite.absent=tex/missing.png\n");
             putBytes(z, "shaders/tex/noise.png", png2x2());
+            put(z, "shaders/tex/noise.png.mcmeta", "{\"texture\":{\"blur\":true,\"clamp\":false}}");
             put(z, "shaders/final.fsh", "#version 120\nvoid main(){gl_FragColor=vec4(1.0);}\n");
         }
         return p;
@@ -61,6 +63,11 @@ class IrisCustomTexturesTest {
             assertNotNull(px, "noise.png declared by the pack must be decoded");
             assertEquals(2, px.width());
             assertEquals(2, px.height());
+            assertTrue(px.blur());
+            assertFalse(px.clamp());
+            var bindings = IrisUniforms.customTextureBindings(s.customTextureNames());
+            assertEquals(IrisUniforms.GB_SAMPLERS.get("noisetex"), bindings.get("noise"));
+            assertEquals(IrisUniforms.GB_CUSTOM_BINDING_BASE, bindings.get("absent"));
             byte[] rgba = px.rgba();
             assertEquals(16, rgba.length, "2x2 RGBA8 = 16 bytes");
             // (0,0) red opaque

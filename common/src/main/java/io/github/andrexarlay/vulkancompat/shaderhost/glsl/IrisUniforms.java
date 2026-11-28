@@ -122,6 +122,7 @@ public final class IrisUniforms {
 
     /** Raster-core sampler name -> binding (set 0). Aliases share a binding; custom pack textures start at 31 (30 is the UBO). */
     public static final Map<String, Integer> GB_SAMPLERS;
+    public static final int GB_NOISE_BINDING = 27;
     public static final int GB_CUSTOM_BINDING_BASE = 31;
 
     static {
@@ -196,10 +197,19 @@ public final class IrisUniforms {
         g.put("texture", 26);
         g.put("gtexture", 26);
         g.put("tex", 26);
-        g.put("noisetex", 27);
+        g.put("noisetex", GB_NOISE_BINDING);
         g.put("lighttex0", 28);
         g.put("lighttex1", 29);
         GB_SAMPLERS = java.util.Collections.unmodifiableMap(g);
+    }
+
+    public static Map<String, Integer> customTextureBindings(Iterable<String> names) {
+        Map<String, Integer> bindings = new LinkedHashMap<>();
+        int next = GB_CUSTOM_BINDING_BASE;
+        for (String name : names) {
+            bindings.put(name, name.equals("noise") ? GB_NOISE_BINDING : next++);
+        }
+        return bindings;
     }
 
     /** Stable bindings preserve the original color/depth/frame ABI. */

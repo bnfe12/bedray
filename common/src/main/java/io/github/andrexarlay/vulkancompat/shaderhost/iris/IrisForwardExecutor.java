@@ -164,6 +164,8 @@ public final class IrisForwardExecutor implements AutoCloseable {
     private long mipSampler;
     private long nearestSampler;
     private long compareSampler;
+    private long repeatNearestSampler;
+    private long repeatLinearSampler;
     private IrisExpressionUniforms expressions;
     private final Map<String, Set<Integer>> shadowSamplerBindings = new LinkedHashMap<>();
     private long descriptorSetLayout;
@@ -253,6 +255,15 @@ public final class IrisForwardExecutor implements AutoCloseable {
             si.compareEnable(true).compareOp(VK10.VK_COMPARE_OP_LESS_OR_EQUAL);
             RtFailure.check(VK10.vkCreateSampler(device, si, null, p), "iris_fwd_compare_sampler");
             compareSampler = p.get(0);
+            si.compareEnable(false)
+                .addressModeU(VK10.VK_SAMPLER_ADDRESS_MODE_REPEAT)
+                .addressModeV(VK10.VK_SAMPLER_ADDRESS_MODE_REPEAT)
+                .addressModeW(VK10.VK_SAMPLER_ADDRESS_MODE_REPEAT);
+            RtFailure.check(VK10.vkCreateSampler(device, si, null, p), "iris_fwd_repeat_nearest_sampler");
+            repeatNearestSampler = p.get(0);
+            si.magFilter(VK10.VK_FILTER_LINEAR).minFilter(VK10.VK_FILTER_LINEAR);
+            RtFailure.check(VK10.vkCreateSampler(device, si, null, p), "iris_fwd_repeat_linear_sampler");
+            repeatLinearSampler = p.get(0);
         } catch (Throwable t) {
             cleanup();
             throw t;
@@ -274,10 +285,8 @@ public final class IrisForwardExecutor implements AutoCloseable {
         worldSmoothing = targets == null ? null : new IrisWorldUniforms.Smoothing(targets.worldConstants());
         this.customNames.clear();
         if (settings != null) {
-            int b = IrisUniforms.GB_CUSTOM_BINDING_BASE;
-            for (String name : settings.customTextureNames()) {
-                customNames.put(b++, name);
-            }
+            IrisUniforms.customTextureBindings(settings.customTextureNames())
+                .forEach((name, binding) -> customNames.put(binding, name));
         }
         this.shadowSamplerBindings.clear();
         for (IrisPassGraph.FullPass pass : result.passes()) {
@@ -634,6 +643,9 @@ public final class IrisForwardExecutor implements AutoCloseable {
             }
             customImages.put(e.getKey(), memory.createImage("iris_custom_" + e.getValue(), px.width(), px.height(),
                 VK10.VK_FORMAT_R8G8B8A8_UNORM, VK10.VK_IMAGE_USAGE_SAMPLED_BIT | VK10.VK_IMAGE_USAGE_TRANSFER_DST_BIT));
+            if (e.getKey() == IrisUniforms.GB_NOISE_BINDING) {
+                LOGGER.info("[VKB-IRIS] pack noisetex {}x{} blur={} clamp={}", px.width(), px.height(), px.blur(), px.clamp());
+            }
         }
         imagesInitialized = false;
         LOGGER.info("[VKB-IRIS] targets allocated: {} colortex pairs, {}x{}, shadowMapResolution={}",
@@ -1048,6 +1060,14 @@ public final class IrisForwardExecutor implements AutoCloseable {
             }
             boolean depth = b == 1 || b == OPAQUE_DEPTH_BINDING || b == PRE_HAND_DEPTH_BINDING || b == 19 || b == 20;
             long sampler = shadow.contains(b) ? compareSampler : depth ? nearestSampler : mips ? mipSampler : linearSampler;
+            if (customImages.containsKey(b)) {
+                var pixels = settings.customTexturePixels(customNames.get(b));
+                if (pixels.clamp()) {
+                    sampler = pixels.blur() ? linearSampler : nearestSampler;
+                } else {
+                    sampler = pixels.blur() ? repeatLinearSampler : repeatNearestSampler;
+                }
+            }
             imgs.get(writeCount).sampler(sampler).imageView(view)
                 .imageLayout(VK10.VK_IMAGE_LAYOUT_GENERAL);
             writes.get(writeCount).sType$Default().dstSet(dSet).dstBinding(b)
@@ -1411,6 +1431,14 @@ public final class IrisForwardExecutor implements AutoCloseable {
             if (compareSampler != 0L) {
                 VK10.vkDestroySampler(device, compareSampler, null);
                 compareSampler = 0L;
+            }
+            if (repeatNearestSampler != 0L) {
+                VK10.vkDestroySampler(device, repeatNearestSampler, null);
+                repeatNearestSampler = 0L;
+            }
+            if (repeatLinearSampler != 0L) {
+                VK10.vkDestroySampler(device, repeatLinearSampler, null);
+                repeatLinearSampler = 0L;
             }
         }
         graph = null;

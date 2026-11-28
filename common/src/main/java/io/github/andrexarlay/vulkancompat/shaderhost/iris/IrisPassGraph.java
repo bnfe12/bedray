@@ -798,11 +798,7 @@ public final class IrisPassGraph {
                 ? Integer.compare(passNumber(a), passNumber(b)) : a.compareTo(b);
         });
 
-        Map<String, Integer> customSamplers = new LinkedHashMap<>();
-        int binding = IrisUniforms.GB_CUSTOM_BINDING_BASE;
-        for (String custom : settings.customTextureNames()) {
-            customSamplers.put(custom, binding++);
-        }
+        Map<String, Integer> customSamplers = IrisUniforms.customTextureBindings(settings.customTextureNames());
         IrisUniformBlock.Layout exprLayout = IrisUniformBlock.layout(settings.expressionUniforms());
         Map<String, String> defines = IrisStandardMacros.rasterMacros();
         Map<String, String> options = settings.options();
