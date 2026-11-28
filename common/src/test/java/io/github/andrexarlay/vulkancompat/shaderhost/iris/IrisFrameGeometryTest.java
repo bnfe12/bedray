@@ -1,11 +1,15 @@
 package io.github.andrexarlay.vulkancompat.shaderhost.iris;
 
 import io.github.andrexarlay.vulkancompat.rt.entity.EntityGeometryFrame;
+import io.github.andrexarlay.vulkancompat.rt.sodium.SectionGeometryRegistry;
+import io.github.andrexarlay.vulkancompat.rt.sodium.SodiumMeshDecoder;
 import it.unimi.dsi.fastutil.longs.LongSet;
 import org.joml.Matrix4f;
 import org.joml.Vector4f;
 import org.junit.jupiter.api.Test;
 
+import java.nio.ByteBuffer;
+import java.nio.ByteOrder;
 import java.util.List;
 import java.util.Map;
 
@@ -25,6 +29,34 @@ class IrisFrameGeometryTest {
             IrisFrameGeometry.visibleTerrainRanges(sections, LongSet.of(25, 17, 9)));
         assertTrue(IrisFrameGeometry.visibleTerrainRanges(sections, LongSet.of(9, 17, 25, 27)).isEmpty());
         assertTrue(IrisFrameGeometry.visibleTerrainRanges(sections, LongSet.of(1)).isEmpty());
+    }
+
+    @Test
+    void identicalSectionRebuildPreservesCameraAndShadowVertexData() {
+        var registry = SectionGeometryRegistry.INSTANCE;
+        long key = 0x12_3456L;
+        var geometry = new IrisFrameGeometry();
+        var quad = ByteBuffer.allocate(SodiumMeshDecoder.QUAD_BYTES).order(ByteOrder.LITTLE_ENDIAN);
+        for (int i = 0; i < 4; i++) {
+            quad.putInt(i * SodiumMeshDecoder.STRIDE, 256 | (256 << 10) | (256 << 20));
+        }
+        ByteBuffer[] passes = {quad, null, null};
+        try {
+            registry.submit(SodiumMeshDecoder.decode(key, 0, 0, 0, passes));
+            var first = geometry.build(0, 0, 0, null, Map.of()).get("terrain");
+            registry.submit(SodiumMeshDecoder.decode(key, 0, 0, 0, passes));
+            var unchanged = geometry.build(1, 0, 0, null, Map.of()).get("terrain");
+            assertSame(first.vertices(), unchanged.vertices());
+            assertSame(first.indices(), unchanged.indices());
+            assertEquals(-1f, unchanged.x());
+
+            quad.putInt(8, 0xFFFFFFFF);
+            registry.submit(SodiumMeshDecoder.decode(key, 0, 0, 0, passes));
+            var changed = geometry.build(1, 0, 0, null, Map.of()).get("terrain");
+            assertNotSame(unchanged.vertices(), changed.vertices());
+        } finally {
+            registry.remove(key);
+        }
     }
 
     @Test

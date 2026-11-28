@@ -4,10 +4,10 @@ import io.github.andrexarlay.vulkancompat.rt.entity.EntityCaptureManager;
 import io.github.andrexarlay.vulkancompat.rt.entity.EntityGeometryFrame;
 import io.github.andrexarlay.vulkancompat.rt.sodium.DecodedSection;
 import io.github.andrexarlay.vulkancompat.rt.sodium.SectionGeometryRegistry;
+import io.github.andrexarlay.vulkancompat.rt.world.SectionGeometryIdentity;
 import it.unimi.dsi.fastutil.longs.LongSet;
 
 import java.util.ArrayList;
-import java.util.IdentityHashMap;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -23,11 +23,27 @@ import java.util.Map;
  */
 public final class IrisFrameGeometry {
 
-    private record CachedSection(int sx, int sy, int sz, IrisGeometrySource.Mesh terrain, IrisGeometrySource.Mesh water) {}
+    private static final class CachedSection {
+        private DecodedSection source;
+        private final IrisGeometrySource.Mesh terrain;
+        private final IrisGeometrySource.Mesh water;
+
+        private CachedSection(DecodedSection source) {
+            this.source = source;
+            int translucentStart = source.passQuadStart(DecodedSection.PASS_TRANSLUCENT);
+            terrain = local(source, 0, translucentStart);
+            water = local(source, translucentStart, source.quadsInPass(DecodedSection.PASS_TRANSLUCENT));
+        }
+
+        private boolean matches(DecodedSection section) {
+            return source == section || source.rawWords != null && section.rawWords != null
+                && SectionGeometryIdentity.same(source, section);
+        }
+    }
     record TerrainSection(long key, IrisGeometrySource.IndexRange indices) {}
 
     private long version = -1;
-    private Map<DecodedSection, CachedSection> sections = new IdentityHashMap<>();
+    private Map<Long, CachedSection> sections = new LinkedHashMap<>();
     private double originX, originY, originZ;
     private IrisGeometrySource.Mesh terrain;
     private IrisGeometrySource.Mesh water;
@@ -50,7 +66,7 @@ public final class IrisFrameGeometry {
             originY = Math.floor(camY);
             originZ = Math.floor(camZ);
         }
-        if (v != version || rebase) refresh(v);
+        if (v != version || rebase) refresh(v, rebase);
         Map<String, IrisGeometrySource.Mesh> out = new LinkedHashMap<>();
         float x = (float) (originX - camX);
         float y = (float) (originY - camY);
@@ -104,40 +120,48 @@ public final class IrisFrameGeometry {
         return selected == sections.size() ? List.of() : ranges;
     }
 
-    private void refresh(long registryVersion) {
-        Map<DecodedSection, CachedSection> current = new IdentityHashMap<>();
-        List<IrisGeometrySource.Mesh> terrainParts = new ArrayList<>();
-        List<IrisGeometrySource.Mesh> waterParts = new ArrayList<>();
-        List<TerrainSection> currentTerrainSections = new ArrayList<>();
-        SectionGeometryRegistry.INSTANCE.forEachSection(sec -> {
-            CachedSection s = sections.get(sec);
-            if (s == null) {
-                var solid = local(sec, DecodedSection.PASS_SOLID);
-                var cutout = local(sec, DecodedSection.PASS_CUTOUT);
-                s = new CachedSection(sec.sectionX, sec.sectionY, sec.sectionZ,
-                    merge(List.of(solid, cutout)), local(sec, DecodedSection.PASS_TRANSLUCENT));
+    private void refresh(long registryVersion, boolean rebase) {
+        Map<Long, CachedSection> current = new LinkedHashMap<>();
+        SectionGeometryRegistry.INSTANCE.forEachSection(section -> {
+            CachedSection cached = sections.get(section.key);
+            if (cached == null || !cached.matches(section)) {
+                cached = new CachedSection(section);
+            } else {
+                cached.source = section;
             }
-            current.put(sec, s);
-            float x = (float) (s.sx * 16.0 - originX);
-            float y = (float) (s.sy * 16.0 - originY);
-            float z = (float) (s.sz * 16.0 - originZ);
-            if (s.terrain.indices().length > 0) {
-                int first = currentTerrainSections.isEmpty() ? 0 : currentTerrainSections.getLast().indices().end();
-                currentTerrainSections.add(new TerrainSection(sec.key, new IrisGeometrySource.IndexRange(first, s.terrain.indices().length)));
-                terrainParts.add(s.terrain.translated(x, y, z));
-            }
-            if (s.water.indices().length > 0) waterParts.add(s.water.translated(x, y, z));
+            current.put(section.key, cached);
         });
-        terrain = merge(terrainParts);
-        water = merge(waterParts);
-        terrainSections = currentTerrainSections;
+        boolean keepAggregate = !rebase && terrain != null && current.equals(sections);
+        if (!keepAggregate) rebuildAggregate(current);
         sections = current;
         version = registryVersion;
     }
 
-    private static IrisGeometrySource.Mesh local(DecodedSection sec, int pass) {
+    private void rebuildAggregate(Map<Long, CachedSection> current) {
+        List<IrisGeometrySource.Mesh> terrainParts = new ArrayList<>();
+        List<IrisGeometrySource.Mesh> waterParts = new ArrayList<>();
+        List<TerrainSection> currentTerrainSections = new ArrayList<>();
+        for (CachedSection s : current.values()) {
+            DecodedSection source = s.source;
+            float x = (float) (source.sectionX * 16.0 - originX);
+            float y = (float) (source.sectionY * 16.0 - originY);
+            float z = (float) (source.sectionZ * 16.0 - originZ);
+            if (s.terrain.indices().length > 0) {
+                int first = currentTerrainSections.isEmpty() ? 0 : currentTerrainSections.getLast().indices().end();
+                currentTerrainSections.add(new TerrainSection(source.key, new IrisGeometrySource.IndexRange(first, s.terrain.indices().length)));
+                terrainParts.add(s.terrain.translated(x, y, z));
+            }
+            if (s.water.indices().length > 0) waterParts.add(s.water.translated(x, y, z));
+        }
+        var newTerrain = merge(terrainParts);
+        water = merge(waterParts);
+        terrain = newTerrain;
+        terrainSections = currentTerrainSections;
+    }
+
+    private static IrisGeometrySource.Mesh local(DecodedSection sec, int quadStart, int quadCount) {
         return IrisGeometrySource.buildTerrain(sec.positions, sec.uvs, sec.colors, sec.light, sec.normals,
-            sec.passQuadStart(pass), sec.quadsInPass(pass), 0f, 0f, 0f);
+            quadStart, quadCount, 0f, 0f, 0f);
     }
 
     /** Concatenates and positions meshes, rebasing each part's indices by the running vertex count. */

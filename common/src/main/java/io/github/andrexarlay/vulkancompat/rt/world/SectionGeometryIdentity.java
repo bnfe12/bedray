@@ -3,11 +3,11 @@ package io.github.andrexarlay.vulkancompat.rt.world;
 import io.github.andrexarlay.vulkancompat.rt.sodium.DecodedSection;
 import java.util.Arrays;
 
-/** CPU identity rules for native scene captures. */
-final class SectionGeometryIdentity {
+/** CPU identity rules for captured Sodium geometry. */
+public final class SectionGeometryIdentity {
     private SectionGeometryIdentity() {}
 
-    static boolean same(DecodedSection a, DecodedSection b) {
+    public static boolean same(DecodedSection a, DecodedSection b) {
         if (a.totalQuads() != b.totalQuads()) return false;
         for (int pass = 0; pass < DecodedSection.PASS_COUNT; pass++) {
             if (a.quadsInPass(pass) != b.quadsInPass(pass)) return false;
