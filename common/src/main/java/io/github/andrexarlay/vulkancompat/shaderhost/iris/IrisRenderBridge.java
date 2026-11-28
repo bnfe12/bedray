@@ -390,6 +390,11 @@ public final class IrisRenderBridge {
             if (!IrisForwardExecutor.frameIsCoherent(full.passes(), meshes.keySet())) {
                 return RenderOutcome.SKIPPED;
             }
+            var terrain = meshes.get("terrain");
+            if (terrain != null) {
+                var visibleRanges = frameGeometry.visibleTerrainRanges(IrisSodiumTerrain.visibleSections());
+                if (!visibleRanges.isEmpty()) meshes.put("terrain", terrain.withVisibleRanges(visibleRanges));
+            }
             if (levelState != null) {
                 var sky = IrisGeometrySource.buildBasicSky(levelState.skyRenderState);
                 if (sky != null) meshes.put("sky", sky);

@@ -57,7 +57,10 @@ public final class IrisFrameHook {
 
     /** Head of {@code GameRenderer.render()}: advances frameTimeCounter/frameCounter/frameTime once per frame. */
     public static void onFrameBegin() {
-        if (!irisActive()) {
+        boolean active = irisActive();
+        IrisShaderHost host = active ? ShaderHosts.iris() : null;
+        IrisSodiumTerrain.beginFrame(host != null && host.activeFullGraph() != null ? host.activeSettings() : null);
+        if (!active) {
             return;
         }
         IrisRenderBridge.updateTiming();

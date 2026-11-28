@@ -18,18 +18,26 @@ public final class IrisGeometrySource {
     public static final int STRIDE_FLOATS = 29;
 
     record ItemDraw(int first, int count, int itemId) {}
+    record IndexRange(int first, int count) {
+        int end() { return first + count; }
+    }
 
-    public record Mesh(float[] vertices, int[] indices, int strideFloats, float x, float y, float z, List<ItemDraw> itemDraws) {
+    public record Mesh(float[] vertices, int[] indices, int strideFloats, float x, float y, float z,
+                       List<ItemDraw> itemDraws, List<IndexRange> visibleRanges) {
         public Mesh(float[] vertices, int[] indices, int strideFloats) {
-            this(vertices, indices, strideFloats, 0f, 0f, 0f, List.of());
+            this(vertices, indices, strideFloats, 0f, 0f, 0f, List.of(), List.of());
         }
 
         Mesh translated(float dx, float dy, float dz) {
-            return new Mesh(vertices, indices, strideFloats, x + dx, y + dy, z + dz, itemDraws);
+            return new Mesh(vertices, indices, strideFloats, x + dx, y + dy, z + dz, itemDraws, visibleRanges);
         }
 
         Mesh withItemDraws(List<ItemDraw> draws) {
-            return new Mesh(vertices, indices, strideFloats, x, y, z, List.copyOf(draws));
+            return new Mesh(vertices, indices, strideFloats, x, y, z, List.copyOf(draws), visibleRanges);
+        }
+
+        Mesh withVisibleRanges(List<IndexRange> ranges) {
+            return new Mesh(vertices, indices, strideFloats, x, y, z, itemDraws, List.copyOf(ranges));
         }
     }
 
@@ -98,7 +106,7 @@ public final class IrisGeometrySource {
                 draws.add(new ItemDraw(shifted, remaining, draw.itemId()));
             }
         }
-        return new Mesh(mesh.vertices(), result, mesh.strideFloats(), mesh.x(), mesh.y(), mesh.z(), List.copyOf(draws));
+        return new Mesh(mesh.vertices(), result, mesh.strideFloats(), mesh.x(), mesh.y(), mesh.z(), List.copyOf(draws), List.of());
     }
 
     public static Mesh buildTerrain(DecodedSection section, int pass) {

@@ -239,6 +239,15 @@ public final class IrisPackSettings {
         return "true".equalsIgnoreCase(options.get(name));
     }
 
+    public boolean usesTerrainCulling() {
+        return cullingEnabled("frustum.culling") && cullingEnabled("occlusion.culling");
+    }
+
+    private boolean cullingEnabled(String name) {
+        List<String> values = props.all(name);
+        return values.isEmpty() || "true".equalsIgnoreCase(values.getLast());
+    }
+
     public Set<String> declaredResources(String prefix) {
         return props.keys().stream().filter(key -> key.startsWith(prefix))
             .map(key -> key.substring(prefix.length())).collect(java.util.stream.Collectors.toCollection(java.util.TreeSet::new));

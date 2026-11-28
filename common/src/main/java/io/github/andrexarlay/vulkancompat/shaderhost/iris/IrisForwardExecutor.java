@@ -181,6 +181,7 @@ public final class IrisForwardExecutor implements AutoCloseable {
     private boolean readsOpaqueDepth;
     private boolean readsPreHandDepth;
     private int currentFrameSlot = -1;
+    private boolean loggedTerrainSelection;
     private final List<Map<String, GpuMesh>> meshBufRing = new ArrayList<>();
 
     private final Map<String, Long> pipelines = new LinkedHashMap<>();
@@ -1148,12 +1149,27 @@ public final class IrisForwardExecutor implements AutoCloseable {
             stack.longs(descriptorSets[slot][passIdx]), null);
     }
 
-    private void drawMesh(VkCommandBuffer cmd, MemoryStack stack, GpuMesh mesh) {
+    private void drawMesh(VkCommandBuffer cmd, MemoryStack stack, GpuMesh mesh, boolean cameraVisibility) {
         var source = mesh.source();
         ByteBuffer context = stack.malloc(DRAW_CONTEXT_BYTES);
         context.putFloat(0, source.x()).putFloat(4, source.y()).putFloat(8, source.z());
         VK10.vkCmdBindVertexBuffers(cmd, 0, stack.longs(mesh.vertices().handle), stack.longs(0L));
         VK10.vkCmdBindIndexBuffer(cmd, mesh.indices().handle, 0, VK10.VK_INDEX_TYPE_UINT32);
+        if (cameraVisibility && !source.visibleRanges().isEmpty()) {
+            context.putInt(12, 0);
+            VK10.vkCmdPushConstants(cmd, pipelineLayout, DRAW_STAGES, 0, context);
+            int selected = 0;
+            for (var range : source.visibleRanges()) {
+                VK10.vkCmdDrawIndexed(cmd, range.count(), 1, range.first(), 0, 0);
+                selected += range.count();
+            }
+            if (!loggedTerrainSelection) {
+                LOGGER.info("[VKB-IRIS] terrain_visibility=sodium camera_indices={} total_indices={} draws={}",
+                    selected, source.indices().length, source.visibleRanges().size());
+                loggedTerrainSelection = true;
+            }
+            return;
+        }
         int first = 0;
         for (var item : source.itemDraws()) {
             if (item.first() > first) drawRange(cmd, context, first, item.first() - first, 0);
@@ -1188,9 +1204,9 @@ public final class IrisForwardExecutor implements AutoCloseable {
             .pColorAttachments(color).pDepthAttachment(depthAtt);
         beginRendering(cmd, ri);
         GpuMesh terrain = meshes.get("terrain");
-        if (terrain != null) drawMesh(cmd, stack, terrain);
+        if (terrain != null) drawMesh(cmd, stack, terrain, false);
         GpuMesh entities = meshes.getOrDefault("shadowEntities", meshes.get("entities"));
-        if (entities != null) drawMesh(cmd, stack, entities);
+        if (entities != null) drawMesh(cmd, stack, entities, false);
         endRendering(cmd);
     }
 
@@ -1216,7 +1232,7 @@ public final class IrisForwardExecutor implements AutoCloseable {
             .renderArea(ra -> ra.extent().set(targets.width(), targets.height())).layerCount(1)
             .pColorAttachments(colors).pDepthAttachment(depthAtt);
         beginRendering(cmd, ri);
-        drawMesh(cmd, stack, mesh);
+        drawMesh(cmd, stack, mesh, true);
         endRendering(cmd);
     }
 

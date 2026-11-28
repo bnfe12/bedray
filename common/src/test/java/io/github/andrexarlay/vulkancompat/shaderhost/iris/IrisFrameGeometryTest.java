@@ -1,6 +1,7 @@
 package io.github.andrexarlay.vulkancompat.shaderhost.iris;
 
 import io.github.andrexarlay.vulkancompat.rt.entity.EntityGeometryFrame;
+import it.unimi.dsi.fastutil.longs.LongSet;
 import org.joml.Matrix4f;
 import org.joml.Vector4f;
 import org.junit.jupiter.api.Test;
@@ -12,6 +13,19 @@ import static org.junit.jupiter.api.Assertions.*;
 
 /** L2 tests for the T8c shadow matrices and the per-frame geometry offset/merge helpers (pure, no device). */
 class IrisFrameGeometryTest {
+
+    @Test
+    void sodiumVisibilityCoalescesAdjacentSectionsInAggregateIndexOrder() {
+        var sections = List.of(
+            new IrisFrameGeometry.TerrainSection(17, new IrisGeometrySource.IndexRange(0, 6)),
+            new IrisFrameGeometry.TerrainSection(9, new IrisGeometrySource.IndexRange(6, 12)),
+            new IrisFrameGeometry.TerrainSection(27, new IrisGeometrySource.IndexRange(18, 6)),
+            new IrisFrameGeometry.TerrainSection(25, new IrisGeometrySource.IndexRange(24, 12)));
+        assertEquals(List.of(new IrisGeometrySource.IndexRange(0, 18), new IrisGeometrySource.IndexRange(24, 12)),
+            IrisFrameGeometry.visibleTerrainRanges(sections, LongSet.of(25, 17, 9)));
+        assertTrue(IrisFrameGeometry.visibleTerrainRanges(sections, LongSet.of(9, 17, 25, 27)).isEmpty());
+        assertTrue(IrisFrameGeometry.visibleTerrainRanges(sections, LongSet.of(1)).isEmpty());
+    }
 
     @Test
     void shadowMatricesCenterOnCameraAndAreOrthographic() {

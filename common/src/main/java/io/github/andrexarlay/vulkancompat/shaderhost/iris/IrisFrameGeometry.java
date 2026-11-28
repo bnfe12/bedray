@@ -4,6 +4,7 @@ import io.github.andrexarlay.vulkancompat.rt.entity.EntityCaptureManager;
 import io.github.andrexarlay.vulkancompat.rt.entity.EntityGeometryFrame;
 import io.github.andrexarlay.vulkancompat.rt.sodium.DecodedSection;
 import io.github.andrexarlay.vulkancompat.rt.sodium.SectionGeometryRegistry;
+import it.unimi.dsi.fastutil.longs.LongSet;
 
 import java.util.ArrayList;
 import java.util.IdentityHashMap;
@@ -23,18 +24,21 @@ import java.util.Map;
 public final class IrisFrameGeometry {
 
     private record CachedSection(int sx, int sy, int sz, IrisGeometrySource.Mesh terrain, IrisGeometrySource.Mesh water) {}
+    record TerrainSection(long key, IrisGeometrySource.IndexRange indices) {}
 
     private long version = -1;
     private Map<DecodedSection, CachedSection> sections = new IdentityHashMap<>();
     private double originX, originY, originZ;
     private IrisGeometrySource.Mesh terrain;
     private IrisGeometrySource.Mesh water;
+    private List<TerrainSection> terrainSections = List.of();
 
     void clear() {
         version = -1;
         sections.clear();
         terrain = null;
         water = null;
+        terrainSections = List.of();
     }
 
     public Map<String, IrisGeometrySource.Mesh> build(double camX, double camY, double camZ, EntityGeometryFrame entityFrame,
@@ -77,10 +81,34 @@ public final class IrisFrameGeometry {
         return out;
     }
 
+    List<IrisGeometrySource.IndexRange> visibleTerrainRanges(LongSet visible) {
+        return visibleTerrainRanges(terrainSections, visible);
+    }
+
+    // Keep aggregate buffers and section ordering stable as the camera changes. Empty means draw the full mesh.
+    static List<IrisGeometrySource.IndexRange> visibleTerrainRanges(List<TerrainSection> sections, LongSet visible) {
+        if (visible.isEmpty()) return List.of();
+        var ranges = new ArrayList<IrisGeometrySource.IndexRange>();
+        int selected = 0;
+        for (TerrainSection section : sections) {
+            if (!visible.contains(section.key())) continue;
+            var next = section.indices();
+            if (!ranges.isEmpty() && ranges.getLast().end() == next.first()) {
+                var previous = ranges.removeLast();
+                next = new IrisGeometrySource.IndexRange(previous.first(), previous.count() + next.count());
+            }
+            ranges.add(next);
+            selected++;
+        }
+        // No overlap is possible in the first frames before capture reaches Sodium's current visible list.
+        return selected == sections.size() ? List.of() : ranges;
+    }
+
     private void refresh(long registryVersion) {
         Map<DecodedSection, CachedSection> current = new IdentityHashMap<>();
         List<IrisGeometrySource.Mesh> terrainParts = new ArrayList<>();
         List<IrisGeometrySource.Mesh> waterParts = new ArrayList<>();
+        List<TerrainSection> currentTerrainSections = new ArrayList<>();
         SectionGeometryRegistry.INSTANCE.forEachSection(sec -> {
             CachedSection s = sections.get(sec);
             if (s == null) {
@@ -93,11 +121,16 @@ public final class IrisFrameGeometry {
             float x = (float) (s.sx * 16.0 - originX);
             float y = (float) (s.sy * 16.0 - originY);
             float z = (float) (s.sz * 16.0 - originZ);
-            if (s.terrain.indices().length > 0) terrainParts.add(s.terrain.translated(x, y, z));
+            if (s.terrain.indices().length > 0) {
+                int first = currentTerrainSections.isEmpty() ? 0 : currentTerrainSections.getLast().indices().end();
+                currentTerrainSections.add(new TerrainSection(sec.key, new IrisGeometrySource.IndexRange(first, s.terrain.indices().length)));
+                terrainParts.add(s.terrain.translated(x, y, z));
+            }
             if (s.water.indices().length > 0) waterParts.add(s.water.translated(x, y, z));
         });
         terrain = merge(terrainParts);
         water = merge(waterParts);
+        terrainSections = currentTerrainSections;
         sections = current;
         version = registryVersion;
     }
