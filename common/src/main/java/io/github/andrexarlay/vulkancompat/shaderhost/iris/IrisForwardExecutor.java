@@ -1294,6 +1294,10 @@ public final class IrisForwardExecutor implements AutoCloseable {
         beginRendering(cmd, ri);
         drawMesh(cmd, stack, mesh, true, pass.name().equals("gbuffers_skybasic") ? BASIC_SKY_STAGE : 0);
         endRendering(cmd);
+        if (pass.name().equals("gbuffers_terrain") && !pass.fragmentPath().endsWith("/gbuffers_terrain.fsh")
+            && loggedSkips.add("draw:gbuffers_terrain_fallback")) {
+            LOGGER.info("[VKB-IRIS] recorded gbuffers_terrain using fallback {}", pass.fragmentPath());
+        }
         if (pass.name().equals("gbuffers_skytextured") && loggedSkips.add("draw:gbuffers_skytextured")) {
             LOGGER.info("[VKB-IRIS] recorded gbuffers_skytextured with {} celestial draws from the game atlas",
                 mesh.source().stageDraws().size());

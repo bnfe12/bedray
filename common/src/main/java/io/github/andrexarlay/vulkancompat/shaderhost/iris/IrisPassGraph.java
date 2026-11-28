@@ -781,6 +781,22 @@ public final class IrisPassGraph {
                 "pack " + report.name() + " has unsupported features: " + String.join("; ", unsupported)), List.of(), skipped);
         }
 
+        final String terrainProgram = "gbuffers_terrain";
+        String terrainSource = terrainProgram;
+        boolean terrainEnabled = settings.isProgramEnabled(terrainProgram) && settings.isProgramEnabled(folder, terrainProgram)
+            && settings.isProgramEnabled("", terrainProgram);
+        if (terrainEnabled && !programs.containsKey(terrainProgram)
+            && ordered.stream().noneMatch(name -> name.startsWith(terrainProgram + "_"))) {
+            for (String fallback : List.of("gbuffers_textured_lit", "gbuffers_textured", "gbuffers_basic")) {
+                if (families.containsKey(fallback)) {
+                    terrainSource = fallback;
+                    ordered.add(terrainProgram);
+                    families.put(terrainProgram, ProgramName.Family.GBUFFERS);
+                    break;
+                }
+            }
+        }
+
         ordered.sort((a, b) -> {
             int fa = rasterRank(a, families.get(a));
             int fb = rasterRank(b, families.get(b));
@@ -808,7 +824,8 @@ public final class IrisPassGraph {
         int orderIndex = 0;
         for (String prog : ordered) {
             ProgramName.Family family = families.get(prog);
-            String base = report.shadersRoot() + (folder.isEmpty() ? "" : folder + "/") + prog;
+            String shaderName = prog.equals(terrainProgram) ? terrainSource : prog;
+            String base = report.shadersRoot() + (folder.isEmpty() ? "" : folder + "/") + shaderName;
             String fshPath = base + ".fsh";
             String vshPath = base + ".vsh";
             String expandedFsh;
@@ -837,9 +854,11 @@ public final class IrisPassGraph {
                 return new FullResult(false, ShaderHostStatus.of(ShaderHostKind.IRIS, ShaderHostState.UNSUPPORTED_PACK_FEATURES,
                     prog + ".vsh unsupported features: " + vResult.unsupported()), List.of(), skipped);
             }
+            String alphaTest = settings.rasterAlphaTest(folder, shaderName);
+            if (alphaTest == null && !shaderName.equals(prog)) alphaTest = settings.rasterAlphaTest(folder, prog);
             IrisGbGlslTranslator.Result fResult = IrisGbGlslTranslator.translate(expandedFsh, IrisGlslTranslator.Stage.FRAGMENT,
                 vResult.varyings(), prog + ".fsh", fullscreen, shadow, customSamplers, exprLayout,
-                settings.rasterAlphaTest(folder, prog));
+                alphaTest);
             if (!fResult.unsupported().isEmpty()) {
                 return new FullResult(false, ShaderHostStatus.of(ShaderHostKind.IRIS, ShaderHostState.UNSUPPORTED_PACK_FEATURES,
                     prog + ".fsh unsupported features: " + fResult.unsupported()), List.of(), skipped);

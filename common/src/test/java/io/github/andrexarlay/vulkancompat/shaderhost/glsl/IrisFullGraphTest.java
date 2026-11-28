@@ -196,6 +196,24 @@ class IrisFullGraphTest {
     }
 
     @Test
+    void terrainUsesTheNearestAvailableTexturedProgram() throws IOException {
+        Path pack = zip("TerrainFallback.zip",
+            "shaders/gbuffers_basic.vsh", TERRAIN_VSH,
+            "shaders/gbuffers_basic.fsh", TERRAIN_FSH,
+            "shaders/gbuffers_textured.vsh", TERRAIN_VSH,
+            "shaders/gbuffers_textured.fsh", TERRAIN_FSH,
+            "shaders/gbuffers_textured_lit.vsh", TERRAIN_VSH,
+            "shaders/gbuffers_textured_lit.fsh", TERRAIN_FSH,
+            "shaders/shaders.properties", "program.gbuffers_textured_lit.enabled=false\n",
+            "shaders/final.fsh", FULLSCREEN_FSH);
+        var graph = build(pack);
+        assertTrue(graph.success(), () -> graph.status().detail());
+        var terrain = graph.passes().stream().filter(pass -> pass.name().equals("gbuffers_terrain")).findFirst().orElseThrow();
+        assertEquals("shaders/gbuffers_textured.fsh", terrain.fragmentPath());
+        assertEquals("shaders/gbuffers_textured.vsh", terrain.vertexPath());
+    }
+
+    @Test
     void dimensionFolderOverridesRootProgram() throws IOException {
         Path p = zip("Dim.zip",
             "shaders/gbuffers_terrain.vsh", TERRAIN_VSH,

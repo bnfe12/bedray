@@ -30,6 +30,9 @@ The raster host loads pack PNGs referenced by `texture.<stage>.<sampler>` for th
 for `texture.composite.*`. The `texture.noise` PNG supplies `noisetex` when the stage has no override.
 An adjacent `.mcmeta` sets image filtering (`blur`) and edge behavior (`clamp`).
 
+When a pack has no terrain program, the captured terrain can use `gbuffers_textured_lit`, `gbuffers_textured`
+or `gbuffers_basic` in that order. The fallback runs in the terrain stage with the terrain mesh.
+
 Developer builds can try `-Dbedray.iris.dlss=true` with DLSS selected in Bedray and the pack's own TAA
 disabled in its sibling `<pack filename>.txt`. Set `TAA=false` for BSL 10.1.8 or `TAA_DEFINE=0` for
 Complementary Reimagined r5.9.3. DLSS uses its own jitter and accumulation, reverse-Z depth from the
