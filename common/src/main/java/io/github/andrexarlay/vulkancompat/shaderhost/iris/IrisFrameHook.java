@@ -59,7 +59,9 @@ public final class IrisFrameHook {
     public static void onFrameBegin() {
         boolean active = irisActive();
         IrisShaderHost host = active ? ShaderHosts.iris() : null;
-        IrisSodiumTerrain.beginFrame(host != null && host.activeFullGraph() != null ? host.activeSettings() : null);
+        boolean forward = host != null && host.activeFullGraph() != null;
+        IrisSodiumTerrain.beginFrame(forward ? host.activeSettings() : null);
+        IrisCelestialCapture.beginFrame(forward);
         if (!active) {
             return;
         }

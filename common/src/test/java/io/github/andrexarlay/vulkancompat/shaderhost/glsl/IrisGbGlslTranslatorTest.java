@@ -14,6 +14,20 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 class IrisGbGlslTranslatorTest {
 
     @Test
+    void texturedSkyCanChangeRenderStageBetweenDraws() throws SpirvCompiler.SpirvCompileException {
+        var result = IrisGbGlslTranslator.translate("""
+            #version 120
+            uniform int renderStage;
+            void main() { gl_FragColor = vec4(float(renderStage)); }
+            """, IrisGlslTranslator.Stage.FRAGMENT, new LinkedHashMap<>(), "gbuffers_skytextured.fsh");
+        assertTrue(result.unsupported().isEmpty(), result.unsupported().toString());
+        assertFalse(result.uboUsed().containsKey("renderStage"));
+        assertTrue(result.source().contains("layout(offset = 16) int renderStage"));
+        assertTrue(SpirvCompiler.isValidSpirv(SpirvCompiler.compile(result.source(),
+            IrisGlslTranslator.Stage.FRAGMENT, "gbuffers_skytextured.fsh")));
+    }
+
+    @Test
     void vertexAttributesMapToLocationsAndMatricesToUbo() throws SpirvCompiler.SpirvCompileException {
         String vs = """
             #version 120

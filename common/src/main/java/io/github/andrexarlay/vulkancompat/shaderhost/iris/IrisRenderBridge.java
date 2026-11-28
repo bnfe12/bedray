@@ -403,6 +403,8 @@ public final class IrisRenderBridge {
             if (exec == null) {
                 return RenderOutcome.FAILED;
             }
+            var celestial = IrisCelestialCapture.build(host.activeSettings(), exec.sunPathRotation());
+            if (celestial != null) meshes.put("gbuffers_skytextured", celestial.mesh());
             IrisWorldUniforms.Sample sample = IrisWorldCapture.capture(camera).sample();
             if (sample == null) return RenderOutcome.SKIPPED;
             WorldFrame.Stamp stamp = WorldFrames.stampOrNull();
@@ -412,7 +414,8 @@ public final class IrisRenderBridge {
                 ? history.camera() : rasterCamera;
             boolean temporal = WorldTargetManager.needsShaderPackDepth();
             IrisForwardExecutor.FrameInputs in = buildForwardInputs(exec, sample, meshes, engineColorImage, engineColorView,
-                depthView, width, height, rasterCamera, previousCamera, temporal, frameTimeCounter, frameCounter, frameTime);
+                depthView, celestial == null ? 0L : celestial.atlasView(), width, height, rasterCamera, previousCamera,
+                temporal, frameTimeCounter, frameCounter, frameTime);
             if (!exec.record(cmd, in)) return RenderOutcome.FAILED;
             if (temporal && stamp != null) {
                 FrameContext.ImageRef depth = exec.recordReverseDepth(cmd, rasterCamera);
@@ -491,7 +494,7 @@ public final class IrisRenderBridge {
 
     private static IrisForwardExecutor.FrameInputs buildForwardInputs(
         IrisForwardExecutor executor, IrisWorldUniforms.Sample sample, Map<String, IrisGeometrySource.Mesh> meshes,
-        long engineColorImage, long engineColorView, long depthView, int width, int height,
+        long engineColorImage, long engineColorView, long depthView, long celestialView, int width, int height,
         WorldFrame.Camera irisCamera, WorldFrame.Camera previousCamera, boolean temporal,
         float frameTimeCounter, int frameCounter, float frameTime
     ) {
@@ -543,7 +546,7 @@ public final class IrisRenderBridge {
 
         return new IrisForwardExecutor.FrameInputs(
             meshes, modelView, projection, shadow.modelView(), shadow.projection(), uniforms,
-            engineColorImage, engineColorView, depthView, atlasView, lightmapView, width, height,
+            engineColorImage, engineColorView, depthView, atlasView, lightmapView, celestialView, width, height,
             frameTimeCounter, frameCounter, irisCamera.near(), irisCamera.far(), frameTime
         );
     }

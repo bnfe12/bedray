@@ -25,7 +25,7 @@ import java.util.regex.Pattern;
  * Anything outside the catalogs is collected by name in {@link Result#unsupported()}; the caller refuses the pack.
  */
 public final class IrisGbGlslTranslator {
-    public static final int DRAW_CONTEXT_BYTES = 3 * Float.BYTES + Integer.BYTES;
+    public static final int DRAW_CONTEXT_BYTES = 3 * Float.BYTES + 2 * Integer.BYTES;
 
     /**
      * @param source         Vulkan GLSL for shaderc/slangc
@@ -133,6 +133,7 @@ public final class IrisGbGlslTranslator {
         boolean usesVaPosition = false;
         boolean usesVaUV0 = false;
         boolean usesItemId = false;
+        boolean usesRenderStage = false;
         String uncommented = IrisGlslTranslator.stripCommentsPreservingLines(expanded);
         for (Map.Entry<String, String> e : IrisUniforms.GBUFFER_ALIASES.entrySet()) {
             uncommented = uncommented.replaceAll("\\b" + e.getKey() + "\\b", e.getValue());
@@ -166,6 +167,8 @@ public final class IrisGbGlslTranslator {
                     case "uniform" -> {
                         if (name.equals("currentRenderedItemId") && type.equals("int")) {
                             usesItemId = true;
+                        } else if (!fullscreen && name.equals("renderStage") && type.equals("int")) {
+                            usesRenderStage = true;
                         } else if (type.startsWith("sampler") || type.startsWith("isampler") || type.startsWith("usampler")
                             || type.startsWith("image")) {
                             Integer b = IrisUniforms.GB_SAMPLERS.get(name);
@@ -450,8 +453,11 @@ public final class IrisGbGlslTranslator {
         StringBuilder src = new StringBuilder("#version 450\n#extension GL_GOOGLE_cpp_style_line_directive : require\n");
         boolean translatePosition = vertex && !fullscreen
             && (neededAttrs.contains("vaPosition") || declaredAttrs.contains("vaPosition"));
-        if (!fullscreen && (translatePosition || usesItemId)) {
-            src.append("layout(push_constant) uniform VkbMesh { vec3 vkb_meshTranslation; layout(offset = 12) int currentRenderedItemId; };\n");
+        if (!fullscreen && (translatePosition || usesItemId || usesRenderStage)) {
+            src.append("layout(push_constant) uniform VkbMesh { vec3 vkb_meshTranslation; "
+                + "layout(offset = 12) int currentRenderedItemId; ");
+            if (usesRenderStage) src.append("layout(offset = 16) int renderStage; ");
+            src.append("};\n");
         }
         if (translatePosition) {
             src.append("#define vaPosition (vkb_meshPosition + vkb_meshTranslation)\n");
@@ -503,7 +509,7 @@ public final class IrisGbGlslTranslator {
         }
         if (vertex) {
             // The engine's sky disc extends beyond a pack's finite gameplay far plane.
-            code = displayName.equals("gbuffers_skybasic.vsh")
+            code = (displayName.equals("gbuffers_skybasic.vsh") || displayName.equals("gbuffers_skytextured.vsh"))
                 ? IrisGlslTranslator.wrapMain(code, "gl_Position.z = gl_Position.w;")
                 : IrisGlslTranslator.convertVertexClipDepth(code);
         }

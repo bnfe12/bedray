@@ -22,6 +22,7 @@
     "sodium.MixinVideoSettingsScreenInput",
     "autotest.MouseHandlerAccessor",
     "rtx.MixinGameRenderer",
+    "rtx.MixinSkyRendererPack",
     "rtx.MixinVulkanConst",
     "rtx.MixinSkyRendererAccessor",
     "rtx.MixinTextureAtlasAccessor",

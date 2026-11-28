@@ -103,7 +103,8 @@ public final class IrisForwardExecutor implements AutoCloseable {
 
     public static final int FRAME_SLOTS = 3;
     private static final int D32 = VK10.VK_FORMAT_D32_SFLOAT;
-    private static final float[] SKY_STAGE = {IrisStandardMacros.RENDER_STAGES.indexOf("SKY")};
+    private static final int BASIC_SKY_STAGE = IrisStandardMacros.RENDER_STAGES.indexOf("SKY");
+    private static final float[] SKY_STAGE = {BASIC_SKY_STAGE};
     private static final float[] NO_RENDER_STAGE = {0f};
     private static final int DRAW_STAGES = VK10.VK_SHADER_STAGE_VERTEX_BIT | VK10.VK_SHADER_STAGE_FRAGMENT_BIT;
     private static final int OPAQUE_DEPTH_BINDING = 17;
@@ -122,6 +123,7 @@ public final class IrisForwardExecutor implements AutoCloseable {
      * @param engineDepthView   engine depth view (unused by raster-core passes; kept for integration symmetry)
      * @param atlasView         block atlas sampled view ("texture" sampler), 0 = white fallback
      * @param lightmapView      lightmap sampled view, 0 = white fallback
+     * @param celestialView     sky textures atlas used by the game's sun and moon
      */
     public record FrameInputs(
         Map<String, IrisGeometrySource.Mesh> meshes,
@@ -135,6 +137,7 @@ public final class IrisForwardExecutor implements AutoCloseable {
         long engineDepthView,
         long atlasView,
         long lightmapView,
+        long celestialView,
         int width,
         int height,
         float frameTimeCounter,
@@ -448,7 +451,8 @@ public final class IrisForwardExecutor implements AutoCloseable {
                 .rasterizationSamples(VK10.VK_SAMPLE_COUNT_1_BIT).sampleShadingEnable(false);
 
             boolean geometry = !pass.fullscreen();
-            boolean worldDepth = geometry && !pass.name().equals("gbuffers_skybasic");
+            boolean skyOverlay = pass.name().equals("gbuffers_skytextured");
+            boolean worldDepth = geometry && !skyOverlay && !pass.name().equals("gbuffers_skybasic");
             VkPipelineDepthStencilStateCreateInfo ds = VkPipelineDepthStencilStateCreateInfo.calloc(stack).sType$Default()
                 .depthTestEnable(worldDepth).depthWriteEnable(worldDepth)
                 .depthCompareOp(VK10.VK_COMPARE_OP_LESS_OR_EQUAL).stencilTestEnable(false);
@@ -457,12 +461,12 @@ public final class IrisForwardExecutor implements AutoCloseable {
             VkPipelineColorBlendAttachmentState.Buffer blend = VkPipelineColorBlendAttachmentState.calloc(dbs.size(), stack);
             boolean water = pass.name().equals("gbuffers_water");
             for (int i = 0; i < dbs.size(); i++) {
-                blend.get(i).blendEnable(water)
+                blend.get(i).blendEnable(water || skyOverlay)
                     .srcColorBlendFactor(VK10.VK_BLEND_FACTOR_SRC_ALPHA)
-                    .dstColorBlendFactor(VK10.VK_BLEND_FACTOR_ONE_MINUS_SRC_ALPHA)
+                    .dstColorBlendFactor(skyOverlay ? VK10.VK_BLEND_FACTOR_ONE : VK10.VK_BLEND_FACTOR_ONE_MINUS_SRC_ALPHA)
                     .colorBlendOp(VK10.VK_BLEND_OP_ADD)
                     .srcAlphaBlendFactor(VK10.VK_BLEND_FACTOR_ONE)
-                    .dstAlphaBlendFactor(VK10.VK_BLEND_FACTOR_ONE_MINUS_SRC_ALPHA)
+                    .dstAlphaBlendFactor(skyOverlay ? VK10.VK_BLEND_FACTOR_ZERO : VK10.VK_BLEND_FACTOR_ONE_MINUS_SRC_ALPHA)
                     .alphaBlendOp(VK10.VK_BLEND_OP_ADD)
                     .colorWriteMask(VK10.VK_COLOR_COMPONENT_R_BIT | VK10.VK_COLOR_COMPONENT_G_BIT
                         | VK10.VK_COLOR_COMPONENT_B_BIT | VK10.VK_COLOR_COMPONENT_A_BIT);
@@ -1014,7 +1018,8 @@ public final class IrisForwardExecutor implements AutoCloseable {
         for (int i = 0; i < bindings.length; i++) {
             int b = bindings[i];
             boolean mips = mipmapped.contains(colorTargetForBinding(b));
-            long view = viewForBinding(b, in, mips);
+            long view = b == 26 && pass.name().equals("gbuffers_skytextured") && in.celestialView() != 0
+                ? in.celestialView() : viewForBinding(b, in, mips);
             // Engine-owned atlas and lightmap views can be replaced independently of this executor.
             if (b != 23 && b != 26 && view == previousViews[i]) continue;
             if (writes == null) {
@@ -1149,12 +1154,20 @@ public final class IrisForwardExecutor implements AutoCloseable {
             stack.longs(descriptorSets[slot][passIdx]), null);
     }
 
-    private void drawMesh(VkCommandBuffer cmd, MemoryStack stack, GpuMesh mesh, boolean cameraVisibility) {
+    private void drawMesh(VkCommandBuffer cmd, MemoryStack stack, GpuMesh mesh, boolean cameraVisibility, int stage) {
         var source = mesh.source();
         ByteBuffer context = stack.malloc(DRAW_CONTEXT_BYTES);
         context.putFloat(0, source.x()).putFloat(4, source.y()).putFloat(8, source.z());
+        context.putInt(16, stage);
         VK10.vkCmdBindVertexBuffers(cmd, 0, stack.longs(mesh.vertices().handle), stack.longs(0L));
         VK10.vkCmdBindIndexBuffer(cmd, mesh.indices().handle, 0, VK10.VK_INDEX_TYPE_UINT32);
+        if (!source.stageDraws().isEmpty()) {
+            for (var draw : source.stageDraws()) {
+                context.putInt(16, draw.stage());
+                drawRange(cmd, context, draw.indices().first(), draw.indices().count(), 0);
+            }
+            return;
+        }
         if (cameraVisibility && !source.visibleRanges().isEmpty()) {
             context.putInt(12, 0);
             VK10.vkCmdPushConstants(cmd, pipelineLayout, DRAW_STAGES, 0, context);
@@ -1204,9 +1217,9 @@ public final class IrisForwardExecutor implements AutoCloseable {
             .pColorAttachments(color).pDepthAttachment(depthAtt);
         beginRendering(cmd, ri);
         GpuMesh terrain = meshes.get("terrain");
-        if (terrain != null) drawMesh(cmd, stack, terrain, false);
+        if (terrain != null) drawMesh(cmd, stack, terrain, false, 0);
         GpuMesh entities = meshes.getOrDefault("shadowEntities", meshes.get("entities"));
-        if (entities != null) drawMesh(cmd, stack, entities, false);
+        if (entities != null) drawMesh(cmd, stack, entities, false, 0);
         endRendering(cmd);
     }
 
@@ -1232,8 +1245,12 @@ public final class IrisForwardExecutor implements AutoCloseable {
             .renderArea(ra -> ra.extent().set(targets.width(), targets.height())).layerCount(1)
             .pColorAttachments(colors).pDepthAttachment(depthAtt);
         beginRendering(cmd, ri);
-        drawMesh(cmd, stack, mesh, true);
+        drawMesh(cmd, stack, mesh, true, pass.name().equals("gbuffers_skybasic") ? BASIC_SKY_STAGE : 0);
         endRendering(cmd);
+        if (pass.name().equals("gbuffers_skytextured") && loggedSkips.add("draw:gbuffers_skytextured")) {
+            LOGGER.info("[VKB-IRIS] recorded gbuffers_skytextured with {} celestial draws from the game atlas",
+                mesh.source().stageDraws().size());
+        }
     }
 
     private void recordFullscreen(VkCommandBuffer cmd, MemoryStack stack, IrisPassGraph.FullPass pass, long pipe,
@@ -1332,6 +1349,10 @@ public final class IrisForwardExecutor implements AutoCloseable {
 
     int engineColorFormat() {
         return engineColorFormat;
+    }
+
+    float sunPathRotation() {
+        return targets.worldConstants().sunPathRotation();
     }
 
     Map<String, float[]> worldValues(IrisWorldUniforms.Sample sample, Matrix4f modelView, float frameTime) {

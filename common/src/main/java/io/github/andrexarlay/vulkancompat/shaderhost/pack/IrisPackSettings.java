@@ -240,10 +240,14 @@ public final class IrisPackSettings {
     }
 
     public boolean usesTerrainCulling() {
-        return cullingEnabled("frustum.culling") && cullingEnabled("occlusion.culling");
+        return enabledByDefault("frustum.culling") && enabledByDefault("occlusion.culling");
     }
 
-    private boolean cullingEnabled(String name) {
+    public boolean rendersSun() { return enabledByDefault("sun"); }
+
+    public boolean rendersMoon() { return enabledByDefault("moon"); }
+
+    private boolean enabledByDefault(String name) {
         List<String> values = props.all(name);
         return values.isEmpty() || "true".equalsIgnoreCase(values.getLast());
     }

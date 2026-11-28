@@ -20,26 +20,27 @@ public final class IrisGeometrySource {
     public static final int STRIDE_FLOATS = 29;
 
     record ItemDraw(int first, int count, int itemId) {}
+    record StageDraw(IndexRange indices, int stage) {}
     record IndexRange(int first, int count) {
         int end() { return first + count; }
     }
 
     public record Mesh(float[] vertices, int[] indices, int strideFloats, float x, float y, float z,
-                       List<ItemDraw> itemDraws, List<IndexRange> visibleRanges) {
+                       List<ItemDraw> itemDraws, List<IndexRange> visibleRanges, List<StageDraw> stageDraws) {
         public Mesh(float[] vertices, int[] indices, int strideFloats) {
-            this(vertices, indices, strideFloats, 0f, 0f, 0f, List.of(), List.of());
+            this(vertices, indices, strideFloats, 0f, 0f, 0f, List.of(), List.of(), List.of());
         }
 
         Mesh translated(float dx, float dy, float dz) {
-            return new Mesh(vertices, indices, strideFloats, x + dx, y + dy, z + dz, itemDraws, visibleRanges);
+            return new Mesh(vertices, indices, strideFloats, x + dx, y + dy, z + dz, itemDraws, visibleRanges, stageDraws);
         }
 
         Mesh withItemDraws(List<ItemDraw> draws) {
-            return new Mesh(vertices, indices, strideFloats, x, y, z, List.copyOf(draws), visibleRanges);
+            return new Mesh(vertices, indices, strideFloats, x, y, z, List.copyOf(draws), visibleRanges, stageDraws);
         }
 
         Mesh withVisibleRanges(List<IndexRange> ranges) {
-            return new Mesh(vertices, indices, strideFloats, x, y, z, itemDraws, List.copyOf(ranges));
+            return new Mesh(vertices, indices, strideFloats, x, y, z, itemDraws, List.copyOf(ranges), stageDraws);
         }
     }
 
@@ -108,7 +109,7 @@ public final class IrisGeometrySource {
                 draws.add(new ItemDraw(shifted, remaining, draw.itemId()));
             }
         }
-        return new Mesh(mesh.vertices(), result, mesh.strideFloats(), mesh.x(), mesh.y(), mesh.z(), List.copyOf(draws), List.of());
+        return new Mesh(mesh.vertices(), result, mesh.strideFloats(), mesh.x(), mesh.y(), mesh.z(), List.copyOf(draws), List.of(), List.of());
     }
 
     public static Mesh buildTerrain(DecodedSection section, int pass) {

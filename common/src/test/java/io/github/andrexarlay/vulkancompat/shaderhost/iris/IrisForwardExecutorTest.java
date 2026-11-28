@@ -139,7 +139,7 @@ class IrisForwardExecutorTest {
             ex.setGraph(graph);
             IrisForwardExecutor.FrameInputs in = new IrisForwardExecutor.FrameInputs(
                 Map.of(), new float[16], new float[16], new float[16], new float[16], Map.of(),
-                0L, 0L, 0L, 0L, 0L, 8, 8, 0f, 0, 0.05f, 128f, 0.016f);
+                0L, 0L, 0L, 0L, 0L, 0L, 8, 8, 0f, 0, 0.05f, 128f, 0.016f);
             assertFalse(ex.record(null, in));
         }
     }
