@@ -338,8 +338,11 @@ final class MaterialPanels {
                 root.repaint();
             });
             paintRow.add(tools, BorderLayout.CENTER);
-            JPanel extra = new JPanel(new FlowLayout(FlowLayout.LEFT, 4, 0));
-            extra.setOpaque(false);
+            // paint options in one row; a narrow panel folds the rest behind »
+            StudioWidgets.OverflowBar extra = new StudioWidgets.OverflowBar(4) {
+                @Override public Component add(Component c) { tool(c); return c; }
+            };
+            extra.setBorder(new EmptyBorder(4, 0, 0, 0));
             swatch.setToolTipText("Paint colour (the picker takes it from the texture)");
             swatch.setPreferredSize(new Dimension(26, 22));
             swatch.addActionListener(e -> {
@@ -419,11 +422,10 @@ final class MaterialPanels {
                 p.add(fl);
                 p.show(lightMenu, 0, lightMenu.getHeight());
             });
-            JPanel lightRow = new JPanel(new BorderLayout(6, 0));
-            lightRow.setOpaque(false);
+            StudioWidgets.OverflowBar lightRow = new StudioWidgets.OverflowBar(6);
             lightRow.setBorder(new EmptyBorder(5, 0, 0, 0));
-            lightRow.add(lightMenu, BorderLayout.WEST);
-            lightRow.add(light, BorderLayout.EAST);
+            lightRow.tool(light);
+            lightRow.tool(lightMenu);
             if (Boolean.getBoolean("mosaic.selfshot.pbr")) light.setSelectedItem(false);
             JPanel rows = new JPanel(new GridLayout(0, 1, 0, 0));
             rows.setOpaque(false);

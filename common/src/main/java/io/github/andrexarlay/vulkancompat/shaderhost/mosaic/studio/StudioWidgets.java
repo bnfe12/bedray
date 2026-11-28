@@ -818,7 +818,7 @@ final class StudioWidgets {
      * One row of tools that never wraps and never gets in the picture's way: what does not fit goes behind a » button
      * (the tools themselves move into its menu while it is open). Any panel width works, down to the » alone.
      */
-    static final class OverflowBar extends JPanel {
+    static class OverflowBar extends JPanel {
         private final JButton more = new JButton("»");
         private final java.util.List<Component> tools = new java.util.ArrayList<>();
         private final java.util.List<Component> hidden = new java.util.ArrayList<>();

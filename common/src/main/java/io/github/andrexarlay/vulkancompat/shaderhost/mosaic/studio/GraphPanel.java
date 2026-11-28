@@ -1281,8 +1281,11 @@ final class GraphPanel extends JComponent {
                 if (src == null) continue;
                 String outName = dot > 0 ? ref.substring(dot + 1) : "";
                 Color c = kindColor(outKind(src, outName));
-                if (model.selection.contains(n) || model.selection.contains(src)) c = c.brighter();
-                wire(g, outSocket(src, Math.max(0, outputs(src).indexOf(outName))), inSocket(n, k), c);
+                boolean hot = model.selection.contains(n) || model.selection.contains(src);
+                if (hot) c = c.brighter();
+                Point wa = outSocket(src, Math.max(0, outputs(src).indexOf(outName))), wb = inSocket(n, k);
+                wire(g, wa, wb, c);
+                if (hot) flow(g, wa, wb, c);
             }
         }
         if (wireFrom != null) {
@@ -1350,6 +1353,48 @@ final class GraphPanel extends JComponent {
         g.drawString(clip(g, f.title == null || f.title.isEmpty() ? "(untitled)" : f.title, f.w - 16), f.x + 10, f.y + 18);
         g.setColor(new Color(c.getRed(), c.getGreen(), c.getBlue(), 160));
         g.fillPolygon(new int[] {f.x + f.w - 2, f.x + f.w - 2, f.x + f.w - 12}, new int[] {f.y + f.h - 12, f.y + f.h - 2, f.y + f.h - 2}, 3);
+    }
+
+    /** Data flowing along a wire of the selected node: dots run from the output to the input (Settings > Look > Animations). */
+    private final javax.swing.Timer flowTimer = new javax.swing.Timer(33, e -> repaint());
+    private long flowFrame;
+
+    private void flow(Graphics2D g, Point a, Point b, Color c) {
+        if (!StudioWidgets.animations()) return;
+        flowFrame = System.nanoTime();
+        if (!flowTimer.isRunning()) flowTimer.start();
+        double len = Math.max(40, a.distance(b));
+        double phase = (System.nanoTime() / 1e9 * 90.0 / len) % 1.0; // about 90 canvas pixels a second
+        int dots = (int) Math.max(1, Math.min(6, len / 70));
+        Color dot = StudioWidgets.mix(c, Color.WHITE, 0.55);
+        float r = Math.max(2.2f, settings.wireWidth * 1.4f);
+        for (int i = 0; i < dots; i++) {
+            double t = (phase + i / (double) dots) % 1.0;
+            double[] p = wirePoint(a, b, t);
+            float fade = (float) Math.min(1.0, Math.min(t, 1 - t) * 8); // in at the output, out at the input
+            g.setColor(new Color(dot.getRed(), dot.getGreen(), dot.getBlue(), Math.round(230 * fade)));
+            g.fill(new java.awt.geom.Ellipse2D.Double(p[0] - r, p[1] - r, r * 2, r * 2));
+        }
+    }
+
+    /** A point of a wire at t (0 output .. 1 input), in the wire style of the settings. */
+    private double[] wirePoint(Point a, Point b, double t) {
+        switch (settings.wires) {
+            case STRAIGHT -> { return new double[] {a.x + (b.x - a.x) * t, a.y + (b.y - a.y) * t}; }
+            case STEPPED -> {
+                int mid = b.x < a.x + 32 ? a.x + 16 : a.x + Math.max(16, (b.x - a.x) / 2);
+                double l1 = Math.abs(mid - a.x), l2 = Math.abs(b.y - a.y), l3 = Math.abs(b.x - mid), all = Math.max(1, l1 + l2 + l3), d = t * all;
+                if (d <= l1) return new double[] {a.x + Math.signum(mid - a.x) * d, a.y};
+                if (d <= l1 + l2) return new double[] {mid, a.y + Math.signum(b.y - a.y) * (d - l1)};
+                return new double[] {mid + Math.signum(b.x - mid) * (d - l1 - l2), b.y};
+            }
+            default -> {
+                double bend = Math.max(40, Math.abs(b.x - a.x) * 0.5), u = 1 - t;
+                double x = u * u * u * a.x + 3 * u * u * t * (a.x + bend) + 3 * u * t * t * (b.x - bend) + t * t * t * b.x;
+                double y = u * u * u * a.y + 3 * u * u * t * a.y + 3 * u * t * t * b.y + t * t * t * b.y;
+                return new double[] {x, y};
+            }
+        }
     }
 
     private void wire(Graphics2D g, Point a, Point b, Color c) {
@@ -1459,6 +1504,7 @@ final class GraphPanel extends JComponent {
 
     /** Animates only real additions (a few new nodes, more than before), not whole-graph swaps like undo or open. */
     private void trackAppearances() {
+        if (flowTimer.isRunning() && System.nanoTime() - flowFrame > 200_000_000L) flowTimer.stop(); // nothing selected any more
         List<MosaicDocument.ENode> fresh = new ArrayList<>();
         for (MosaicDocument.ENode n : model.doc.nodes) if (seen.add(n)) fresh.add(n);
         int count = model.doc.nodes.size();
