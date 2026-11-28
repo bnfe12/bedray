@@ -117,6 +117,8 @@ public final class IrisCelestialCapture {
 
     private static void appendBody(float[] vertices, int firstVertex, Body body, Matrix4f model) {
         var point = new Vector3f();
+        // Minecraft gives each moon phase a half-turn in the atlas UVs.
+        boolean rotateTexture = body.stage == MOON_STAGE;
         for (int i = 0; i < 4; i++) {
             boolean right = i == 1 || i == 2;
             boolean bottom = i >= 2;
@@ -129,8 +131,8 @@ public final class IrisCelestialCapture {
             vertices[at + 4] = 1f;
             vertices[at + 5] = 1f;
             vertices[at + 6] = body.brightness;
-            vertices[at + 7] = right ? body.sprite.getU1() : body.sprite.getU0();
-            vertices[at + 8] = bottom ? body.sprite.getV1() : body.sprite.getV0();
+            vertices[at + 7] = right != rotateTexture ? body.sprite.getU1() : body.sprite.getU0();
+            vertices[at + 8] = bottom != rotateTexture ? body.sprite.getV1() : body.sprite.getV0();
         }
     }
 }
