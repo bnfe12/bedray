@@ -21,7 +21,7 @@ class IrisGbGlslTranslatorTest {
             var source = "#version 120\nuniform sampler2D " + alias + ";\n"
                 + "void main(){gl_FragColor=texture2D(" + alias + ",vec2(0.5));}\n";
             var translated = IrisGbGlslTranslator.translate(source, IrisGlslTranslator.Stage.FRAGMENT,
-                new LinkedHashMap<>(), "composite.fsh", true);
+                new LinkedHashMap<>(), "composite.fsh", true, Map.of());
             assertTrue(translated.unsupported().isEmpty(), () -> translated.unsupported().toString());
             assertEquals(java.util.Set.of(IrisUniforms.GB_SAMPLERS.get("colortex" + i)), translated.samplerBindings(), alias);
         }
