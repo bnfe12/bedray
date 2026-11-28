@@ -31,8 +31,10 @@ class IrisGeometrySourceTest {
         assertEquals(1f, v[13]);         // normal z
         assertEquals(0.5f, v[14], 1e-6); // midBlock x
         assertEquals(0f, v[17]);         // mc_Entity x (block id not captured)
-        assertEquals(0f, v[21]);         // mc_midTexCoord u (approximates uv0)
-        assertEquals(1f, v[25]);         // at_tangent x (default +X)
+        assertEquals(0.5f, v[21]);       // mc_midTexCoord u
+        assertEquals(0.5f, v[22]);       // mc_midTexCoord v
+        assertEquals(1f, v[24]);         // homogeneous texture coordinate
+        assertEquals(1f, v[25]);         // at_tangent x
         assertEquals(1f, v[28]);         // at_tangent w (sign)
         assertEquals(0, m.indices()[0]);
         assertEquals(1, m.indices()[1]);
@@ -40,6 +42,20 @@ class IrisGeometrySourceTest {
         assertEquals(0, m.indices()[3]);
         assertEquals(2, m.indices()[4]);
         assertEquals(3, m.indices()[5]);
+    }
+
+    @Test
+    void mirroredTerrainQuadRetainsItsTextureBasis() {
+        float[] positions = {0, 0, 0, 1, 0, 0, 1, 1, 0, 0, 1, 0};
+        float[] mirroredUvs = {1, 0, 0, 0, 0, 1, 1, 1};
+        var mesh = IrisGeometrySource.buildTerrain(positions, mirroredUvs, new int[4], new int[4],
+            new float[] {0, 0, 1}, 0, 1, 0, 0, 0);
+        for (int vertex = 0; vertex < 4; vertex++) {
+            int base = vertex * mesh.strideFloats();
+            assertEquals(0.5f, mesh.vertices()[base + 21]);
+            assertEquals(-1f, mesh.vertices()[base + 25]);
+            assertEquals(-1f, mesh.vertices()[base + 28]);
+        }
     }
 
     @Test

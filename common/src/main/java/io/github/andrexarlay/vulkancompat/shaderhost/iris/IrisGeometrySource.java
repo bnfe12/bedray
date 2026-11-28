@@ -1,17 +1,19 @@
 package io.github.andrexarlay.vulkancompat.shaderhost.iris;
 
 import io.github.andrexarlay.vulkancompat.rt.sodium.DecodedSection;
+import io.github.andrexarlay.vulkancompat.shaderhost.rtpipeline.RtPipelineQuadAdapter;
 import net.minecraft.client.renderer.state.level.SkyRenderState;
 import net.minecraft.util.Mth;
 import net.minecraft.world.level.dimension.DimensionType;
+import org.joml.Vector4f;
 import java.util.ArrayList;
 import java.util.List;
 
 /**
  * Maps captured world geometry (Sodium DecodedSection / RT entity interleaved buffers) into the Iris gbuffers vertex layout:
  * pos3, color4, uv0_2, uv1_2 (lightmap), normal3, midBlock3, mc_Entity4, mc_midTexCoord4, at_tangent4 = 29 floats. CPU-side
- * only; GPU upload lives in the forward executor. midBlock is block-center minus position (pack waving/parallax). The capture
- * has no block id, mid-texcoord or tangent, so mc_Entity is zero, mc_midTexCoord approximates uv0 and at_tangent defaults +X.
+ * only; GPU upload lives in the forward executor. Terrain supplies a shared texture midpoint and tangent for each quad.
+ * Block IDs still require capture from the mesher.
  */
 public final class IrisGeometrySource {
 
@@ -122,8 +124,18 @@ public final class IrisGeometrySource {
         int[] indices = new int[quadCount * 6];
         int vi = 0;
         int ii = 0;
+        var tangent = new Vector4f();
         for (int q = quadStart; q < quadStart + quadCount; q++) {
             int base = (q - quadStart) * 4;
+            int p = q * 12;
+            int uv = q * 8;
+            int n = q * 3;
+            float centerU = (uvs[uv] + uvs[uv + 2] + uvs[uv + 4] + uvs[uv + 6]) * 0.25f;
+            float centerV = (uvs[uv + 1] + uvs[uv + 3] + uvs[uv + 5] + uvs[uv + 7]) * 0.25f;
+            RtPipelineQuadAdapter.computeTangent(normals[n], normals[n + 1], normals[n + 2],
+                positions[p], positions[p + 1], positions[p + 2], uvs[uv], uvs[uv + 1],
+                positions[p + 3], positions[p + 4], positions[p + 5], uvs[uv + 2], uvs[uv + 3],
+                positions[p + 6], positions[p + 7], positions[p + 8], uvs[uv + 4], uvs[uv + 5], tangent);
             for (int v = 0; v < 4; v++) {
                 float px = positions[q * 12 + v * 3] + ox;
                 float py = positions[q * 12 + v * 3 + 1] + oy;
@@ -137,13 +149,13 @@ public final class IrisGeometrySource {
                 verts[vi++] = ((cw >> 8) & 0xFF) / 255f;
                 verts[vi++] = ((cw >> 16) & 0xFF) / 255f;
                 verts[vi++] = ((cw >> 24) & 0xFF) / 255f;
-                verts[vi++] = uvs[q * 8 + v * 2];
-                verts[vi++] = uvs[q * 8 + v * 2 + 1];
+                verts[vi++] = uvs[uv + v * 2];
+                verts[vi++] = uvs[uv + v * 2 + 1];
                 verts[vi++] = (lw & 0xFF) / 255f;
                 verts[vi++] = ((lw >> 8) & 0xFF) / 255f;
-                verts[vi++] = normals[q * 3];
-                verts[vi++] = normals[q * 3 + 1];
-                verts[vi++] = normals[q * 3 + 2];
+                verts[vi++] = normals[n];
+                verts[vi++] = normals[n + 1];
+                verts[vi++] = normals[n + 2];
                 verts[vi++] = (float) Math.floor(px) + 0.5f - px;
                 verts[vi++] = (float) Math.floor(py) + 0.5f - py;
                 verts[vi++] = (float) Math.floor(pz) + 0.5f - pz;
@@ -151,14 +163,14 @@ public final class IrisGeometrySource {
                 verts[vi++] = 0f;
                 verts[vi++] = 0f;
                 verts[vi++] = 0f;
-                verts[vi++] = uvs[q * 8 + v * 2];
-                verts[vi++] = uvs[q * 8 + v * 2 + 1];
-                verts[vi++] = 0f;
-                verts[vi++] = 0f;
-                verts[vi++] = 1f;
-                verts[vi++] = 0f;
+                verts[vi++] = centerU;
+                verts[vi++] = centerV;
                 verts[vi++] = 0f;
                 verts[vi++] = 1f;
+                verts[vi++] = tangent.x;
+                verts[vi++] = tangent.y;
+                verts[vi++] = tangent.z;
+                verts[vi++] = tangent.w;
             }
             indices[ii++] = base;
             indices[ii++] = base + 1;

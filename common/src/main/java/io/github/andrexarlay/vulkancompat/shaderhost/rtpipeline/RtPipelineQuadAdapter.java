@@ -352,7 +352,8 @@ public final class RtPipelineQuadAdapter {
         float bUvZ = (e2z * du1 - e1z * du2);
 
         float dotBB = bGeomX * bUvX + bGeomY * bUvY + bGeomZ * bUvZ;
-        float handedness = dotBB < 0.0f ? -1.0f : 1.0f;
+        // bUv is the numerator of the bitangent. The determinant flips its direction for mirrored UVs.
+        float handedness = Math.abs(det) > 1e-8f && dotBB * Math.signum(det) < 0.0f ? -1.0f : 1.0f;
 
         dest.set(tx, ty, tz, handedness);
         return dest;

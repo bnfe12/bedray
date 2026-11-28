@@ -21,7 +21,7 @@ public final class IrisAttributes {
     static Attr forDeclaration(String name, String type) {
         Attr attribute = LOCATIONS.get(name);
         if (attribute == null || attribute.type().equals(type)) return attribute;
-        if (name.equals("mc_midTexCoord") && (type.equals("vec2") || type.equals("vec3"))) {
+        if (name.equals("mc_midTexCoord") && (type.equals("float") || type.equals("vec2") || type.equals("vec3"))) {
             return new Attr(attribute.location(), type);
         }
         return null;
