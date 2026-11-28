@@ -179,10 +179,10 @@ public final class IrisUniforms {
         for (int i = 1; i <= 15; i++) {
             g.put("colortex" + i, i + 1);
         }
-        g.put("gaux1", 2);
-        g.put("gaux2", 3);
-        g.put("gaux3", 4);
-        g.put("gaux4", 5);
+        g.put("gdepth", g.get("colortex1"));
+        g.put("gnormal", g.get("colortex2"));
+        g.put("composite", g.get("colortex3"));
+        for (int i = 1; i <= 4; i++) g.put("gaux" + i, g.get("colortex" + (3 + i)));
         g.put("depthtex1", 17);
         g.put("depthtex2", 18);
         g.put("shadowtex0", 19);

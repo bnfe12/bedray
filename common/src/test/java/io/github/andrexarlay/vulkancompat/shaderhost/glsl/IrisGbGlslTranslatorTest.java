@@ -14,6 +14,20 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 class IrisGbGlslTranslatorTest {
 
     @Test
+    void legacyColorSamplersUseTheSameRasterTargetsAsColortex() {
+        var aliases = List.of("gcolor", "gdepth", "gnormal", "composite", "gaux1", "gaux2", "gaux3", "gaux4");
+        for (int i = 0; i < aliases.size(); i++) {
+            String alias = aliases.get(i);
+            var source = "#version 120\nuniform sampler2D " + alias + ";\n"
+                + "void main(){gl_FragColor=texture2D(" + alias + ",vec2(0.5));}\n";
+            var translated = IrisGbGlslTranslator.translate(source, IrisGlslTranslator.Stage.FRAGMENT,
+                new LinkedHashMap<>(), "composite.fsh", true);
+            assertTrue(translated.unsupported().isEmpty(), () -> translated.unsupported().toString());
+            assertEquals(java.util.Set.of(IrisUniforms.GB_SAMPLERS.get("colortex" + i)), translated.samplerBindings(), alias);
+        }
+    }
+
+    @Test
     void texturedSkyCanChangeRenderStageBetweenDraws() throws SpirvCompiler.SpirvCompileException {
         var result = IrisGbGlslTranslator.translate("""
             #version 120
