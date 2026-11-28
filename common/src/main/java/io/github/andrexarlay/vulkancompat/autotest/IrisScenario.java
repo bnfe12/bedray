@@ -2,11 +2,15 @@ package io.github.andrexarlay.vulkancompat.autotest;
 
 import io.github.andrexarlay.vulkanbridge.autotest.AutotestContext;
 import io.github.andrexarlay.vulkanbridge.autotest.AutotestScenario;
+import io.github.andrexarlay.vulkancompat.rt.sodium.SectionGeometryRegistry;
 import io.github.andrexarlay.vulkancompat.rtx.debug.DebugInfo;
 import io.github.andrexarlay.vulkancompat.rtx.debug.PerfMonitor;
+import io.github.andrexarlay.vulkancompat.shaderhost.ShaderHostKind;
 import io.github.andrexarlay.vulkancompat.shaderhost.ShaderHosts;
 import io.github.andrexarlay.vulkancompat.shaderhost.iris.IrisForwardExecutor;
 import io.github.andrexarlay.vulkancompat.shaderhost.iris.IrisRenderBridge;
+import io.github.andrexarlay.vulkancompat.shaderhost.iris.IrisSodiumTerrain;
+import net.minecraft.world.phys.Vec3;
 
 import java.util.Locale;
 
@@ -20,6 +24,18 @@ import java.util.Locale;
 public final class IrisScenario implements AutotestScenario {
     private static final String[] DEFAULT_TIMES = {"1000", "6000", "12500", "18000"};
     private static final String[] LABELS = {"morning", "noon", "sunset", "night"};
+    private static final String[] TERRAIN_PHASES = {"full", "sodium", "full_repeat"};
+
+    private record Pose(Vec3 position, float yaw, float pitch) {
+        static Pose capture(AutotestContext ctx) {
+            var camera = ctx.minecraft().getCameraEntity();
+            return new Pose(camera.position(), camera.getYRot(), camera.getXRot());
+        }
+
+        boolean matches(Pose other) {
+            return position.distanceToSqr(other.position) < 1e-6 && yaw == other.yaw && pitch == other.pitch;
+        }
+    }
 
     @Override
     public String name() {
@@ -28,6 +44,17 @@ public final class IrisScenario implements AutotestScenario {
 
     @Override
     public void run(AutotestContext ctx) {
+        if (Boolean.getBoolean("vkbridge.autotest.irisTerrainCompare")) {
+            var host = ShaderHosts.iris();
+            var settings = host == null ? null : host.activeSettings();
+            if (ShaderHosts.active() != ShaderHostKind.IRIS || settings == null || !settings.usesTerrainCulling()) {
+                ctx.fail("Iris terrain comparison needs an active pack that allows camera culling", null);
+                return;
+            }
+            // Settle streaming before changing the draw selection in the same world.
+            ctx.waitFrames(180, () -> compareTerrain(ctx, 0, Pose.capture(ctx)));
+            return;
+        }
         String inspect = System.getProperty("vkbridge.autotest.irisInspect");
         if (inspect != null && !inspect.isBlank()) {
             inspect(ctx, inspect.split(","), 0);
@@ -37,6 +64,32 @@ public final class IrisScenario implements AutotestScenario {
         String[] times = configured == null || configured.isBlank() ? DEFAULT_TIMES : configured.split(",");
         logState(ctx, "start");
         step(ctx, times, 0);
+    }
+
+    private void compareTerrain(AutotestContext ctx, int phase, Pose reference) {
+        if (phase == TERRAIN_PHASES.length) {
+            IrisSodiumTerrain.suspendForAutotest(false);
+            ctx.finish();
+            return;
+        }
+        String label = TERRAIN_PHASES[phase];
+        boolean selected = label.equals("sodium");
+        IrisSodiumTerrain.suspendForAutotest(!selected);
+        ctx.waitFrames(120, () -> {
+            Pose current = Pose.capture(ctx);
+            int visible = IrisSodiumTerrain.visibleSectionCountForAutotest();
+            if (!reference.matches(current) || ShaderHosts.active() != ShaderHostKind.IRIS || selected && visible == 0) {
+                IrisSodiumTerrain.suspendForAutotest(false);
+                ctx.fail("Iris terrain comparison lost its camera pose or active terrain source at " + label, null);
+                return;
+            }
+            ctx.log("scenario", name(), "terrain_selection", label, "pose", current.toString(),
+                "captured_sections", String.valueOf(SectionGeometryRegistry.INSTANCE.sectionCount()),
+                "visible_sections", String.valueOf(visible));
+            logState(ctx, label);
+            String shot = String.format(Locale.ROOT, "%02d_terrain_%s.png", phase + 1, label);
+            ctx.shot(shot, () -> compareTerrain(ctx, phase + 1, reference));
+        });
     }
 
     private void inspect(AutotestContext ctx, String[] requests, int index) {

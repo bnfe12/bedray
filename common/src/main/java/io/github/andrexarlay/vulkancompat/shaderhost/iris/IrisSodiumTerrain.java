@@ -13,12 +13,13 @@ import net.minecraft.core.SectionPos;
 public final class IrisSodiumTerrain {
     private static final LongOpenHashSet visible = new LongOpenHashSet();
     private static boolean capture;
+    private static boolean suspendedForAutotest;
 
     private IrisSodiumTerrain() {}
 
     static void beginFrame(IrisPackSettings settings) {
         visible.clear();
-        capture = settings != null && settings.usesTerrainCulling();
+        capture = !suspendedForAutotest && settings != null && settings.usesTerrainCulling();
     }
 
     public static void collect(ChunkRenderListIterable renderLists, TerrainRenderPass pass) {
@@ -40,5 +41,13 @@ public final class IrisSodiumTerrain {
 
     static LongSet visibleSections() {
         return visible;
+    }
+
+    public static void suspendForAutotest(boolean suspend) {
+        suspendedForAutotest = suspend;
+    }
+
+    public static int visibleSectionCountForAutotest() {
+        return visible.size();
     }
 }
