@@ -395,7 +395,7 @@ public final class IrisRenderBridge {
                 var visibleRanges = frameGeometry.visibleTerrainRanges(IrisSodiumTerrain.visibleSections());
                 if (!visibleRanges.isEmpty()) meshes.put("terrain", terrain.withVisibleRanges(visibleRanges));
             }
-            if (levelState != null) {
+            if (levelState != null && host.activeSettings().rendersSky()) {
                 var sky = IrisGeometrySource.buildBasicSky(levelState.skyRenderState);
                 if (sky != null) meshes.put("sky", sky);
             }
@@ -405,6 +405,8 @@ public final class IrisRenderBridge {
             }
             var celestial = IrisCelestialCapture.build(host.activeSettings(), exec.sunPathRotation());
             if (celestial != null) meshes.put("gbuffers_skytextured", celestial.mesh());
+            var stars = IrisCelestialCapture.buildStars(host.activeSettings(), exec.sunPathRotation());
+            if (stars != null) meshes.put("skyStars", stars);
             IrisWorldUniforms.Sample sample = IrisWorldCapture.capture(camera).sample();
             if (sample == null) return RenderOutcome.SKIPPED;
             WorldFrame.Stamp stamp = WorldFrames.stampOrNull();

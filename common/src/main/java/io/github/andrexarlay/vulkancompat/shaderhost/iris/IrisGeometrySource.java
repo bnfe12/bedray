@@ -65,12 +65,14 @@ public final class IrisGeometrySource {
             vertices[at + 5] = sky.skyColor.z();
             vertices[at + 6] = 1f;
         }
-        int[] indices = shell;
         if (sky.shouldRenderDarkDisc) {
-            indices = java.util.Arrays.copyOf(shell, shell.length + 24);
+            int[] indices = java.util.Arrays.copyOf(shell, shell.length + 24);
             appendDarkDisc(vertices, indices, shell.length);
+            var upper = new StageDraw(new IndexRange(0, shell.length), IrisStandardMacros.RENDER_STAGES.indexOf("SKY"));
+            var lower = new StageDraw(new IndexRange(shell.length, 24), IrisStandardMacros.RENDER_STAGES.indexOf("VOID"));
+            return new Mesh(vertices, indices, STRIDE_FLOATS, 0f, 0f, 0f, List.of(), List.of(), List.of(upper, lower));
         }
-        return new Mesh(vertices, indices, STRIDE_FLOATS);
+        return new Mesh(vertices, shell, STRIDE_FLOATS);
     }
 
     private static void appendDarkDisc(float[] vertices, int[] indices, int firstIndex) {

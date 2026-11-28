@@ -18,15 +18,18 @@ public final class IrisCelestialCapture {
     private static final Identifier SUN = Identifier.withDefaultNamespace("sun");
     private static final int SUN_STAGE = IrisStandardMacros.RENDER_STAGES.indexOf("SUN");
     private static final int MOON_STAGE = IrisStandardMacros.RENDER_STAGES.indexOf("MOON");
+    private static final int STARS_STAGE = IrisStandardMacros.RENDER_STAGES.indexOf("STARS");
     private static final int[] QUAD_INDICES = {0, 1, 2, 2, 3, 0};
 
     private record Body(Matrix4f pose, TextureAtlasSprite sprite, float brightness, float size, int stage) {}
+    private record Stars(float[] positions, Matrix4f pose, float brightness) {}
     record Frame(IrisGeometrySource.Mesh mesh, long atlasView) {}
 
     private static boolean enabled;
     private static TextureAtlas atlas;
     private static Body sun;
     private static Body moon;
+    private static Stars stars;
 
     private IrisCelestialCapture() {}
 
@@ -35,6 +38,7 @@ public final class IrisCelestialCapture {
         atlas = null;
         sun = null;
         moon = null;
+        stars = null;
     }
 
     public static void captureSun(TextureAtlas texture, Matrix4fc pose, float brightness) {
@@ -50,6 +54,36 @@ public final class IrisCelestialCapture {
         moon = new Body(new Matrix4f(pose), sprite, brightness, 20f, MOON_STAGE);
     }
 
+    public static void captureStars(float[] positions, Matrix4fc pose, float brightness) {
+        if (enabled && positions != null && positions.length != 0) {
+            stars = new Stars(positions, new Matrix4f(pose), brightness);
+        }
+    }
+
+    static IrisGeometrySource.Mesh buildStars(IrisPackSettings settings, float sunPathRotation) {
+        if (stars == null || !settings.rendersStars()) return null;
+        var model = tilt(sunPathRotation).mul(stars.pose);
+        var point = new Vector3f();
+        int vertexCount = stars.positions.length / 3;
+        float[] vertices = new float[vertexCount * IrisGeometrySource.STRIDE_FLOATS];
+        int[] indices = new int[(vertexCount / 4) * QUAD_INDICES.length];
+        for (int vertex = 0; vertex < vertexCount; vertex++) {
+            int source = vertex * 3;
+            int at = vertex * IrisGeometrySource.STRIDE_FLOATS;
+            model.transformPosition(stars.positions[source], stars.positions[source + 1], stars.positions[source + 2], point);
+            vertices[at] = point.x;
+            vertices[at + 1] = point.y;
+            vertices[at + 2] = point.z;
+            for (int color = 3; color <= 6; color++) vertices[at + color] = stars.brightness;
+        }
+        for (int i = 0; i < indices.length; i++) {
+            indices[i] = (i / QUAD_INDICES.length) * 4 + QUAD_INDICES[i % QUAD_INDICES.length];
+        }
+        var draw = new IrisGeometrySource.StageDraw(new IrisGeometrySource.IndexRange(0, indices.length), STARS_STAGE);
+        return new IrisGeometrySource.Mesh(vertices, indices, IrisGeometrySource.STRIDE_FLOATS,
+            0f, 0f, 0f, List.of(), List.of(), List.of(draw));
+    }
+
     static Frame build(IrisPackSettings settings, float sunPathRotation) {
         if (atlas == null) return null;
         long view = WorldTargetManager.extractVkImageView(atlas.getTextureView());
@@ -62,8 +96,7 @@ public final class IrisCelestialCapture {
         float[] vertices = new float[bodies.size() * 4 * IrisGeometrySource.STRIDE_FLOATS];
         int[] indices = new int[bodies.size() * QUAD_INDICES.length];
         var draws = new ArrayList<IrisGeometrySource.StageDraw>(bodies.size());
-        var tilt = new Matrix4f().rotateY((float) (-Math.PI / 2))
-            .rotateZ((float) Math.toRadians(sunPathRotation)).rotateY((float) (Math.PI / 2));
+        var tilt = tilt(sunPathRotation);
         for (int i = 0; i < bodies.size(); i++) {
             Body body = bodies.get(i);
             var model = new Matrix4f(tilt).mul(body.pose).translate(0f, 100f, 0f)
@@ -75,6 +108,11 @@ public final class IrisCelestialCapture {
         }
         return new Frame(new IrisGeometrySource.Mesh(vertices, indices, IrisGeometrySource.STRIDE_FLOATS,
             0f, 0f, 0f, List.of(), List.of(), List.copyOf(draws)), view);
+    }
+
+    private static Matrix4f tilt(float sunPathRotation) {
+        return new Matrix4f().rotateY((float) (-Math.PI / 2))
+            .rotateZ((float) Math.toRadians(sunPathRotation)).rotateY((float) (Math.PI / 2));
     }
 
     private static void appendBody(float[] vertices, int firstVertex, Body body, Matrix4f model) {

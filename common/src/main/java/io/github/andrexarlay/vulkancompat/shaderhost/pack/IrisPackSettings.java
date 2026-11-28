@@ -247,6 +247,10 @@ public final class IrisPackSettings {
 
     public boolean rendersMoon() { return enabledByDefault("moon"); }
 
+    public boolean rendersStars() { return enabledByDefault("stars"); }
+
+    public boolean rendersSky() { return enabledByDefault("sky"); }
+
     private boolean enabledByDefault(String name) {
         List<String> values = props.all(name);
         return values.isEmpty() || "true".equalsIgnoreCase(values.getLast());

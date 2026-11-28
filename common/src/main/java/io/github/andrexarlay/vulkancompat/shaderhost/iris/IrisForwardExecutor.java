@@ -104,6 +104,7 @@ public final class IrisForwardExecutor implements AutoCloseable {
     public static final int FRAME_SLOTS = 3;
     private static final int D32 = VK10.VK_FORMAT_D32_SFLOAT;
     private static final int BASIC_SKY_STAGE = IrisStandardMacros.RENDER_STAGES.indexOf("SKY");
+    private static final String STARS_PIPELINE = "gbuffers_skybasic/stars";
     private static final float[] SKY_STAGE = {BASIC_SKY_STAGE};
     private static final float[] NO_RENDER_STAGE = {0f};
     private static final int DRAW_STAGES = VK10.VK_SHADER_STAGE_VERTEX_BIT | VK10.VK_SHADER_STAGE_FRAGMENT_BIT;
@@ -363,7 +364,12 @@ public final class IrisForwardExecutor implements AutoCloseable {
             }
             for (IrisPassGraph.FullPass pass : result.passes()) {
                 try (MemoryStack pipelineStack = MemoryStack.stackPush()) {
-                    pipelines.put(pass.name(), createPipeline(pipelineStack, pass));
+                    pipelines.put(pass.name(), createPipeline(pipelineStack, pass, false));
+                }
+                if (pass.name().equals("gbuffers_skybasic") && settings.rendersStars()) {
+                    try (MemoryStack pipelineStack = MemoryStack.stackPush()) {
+                        pipelines.put(STARS_PIPELINE, createPipeline(pipelineStack, pass, true));
+                    }
                 }
             }
         } catch (Throwable t) {
@@ -406,7 +412,7 @@ public final class IrisForwardExecutor implements AutoCloseable {
         uniformDescriptorWritten = null;
     }
 
-    private long createPipeline(MemoryStack stack, IrisPassGraph.FullPass pass) {
+    private long createPipeline(MemoryStack stack, IrisPassGraph.FullPass pass, boolean stars) {
         LongBuffer p = stack.mallocLong(1);
         ByteBuffer vSpv = pass.vertexSpirv().duplicate();
         vSpv.rewind();
@@ -451,7 +457,7 @@ public final class IrisForwardExecutor implements AutoCloseable {
                 .rasterizationSamples(VK10.VK_SAMPLE_COUNT_1_BIT).sampleShadingEnable(false);
 
             boolean geometry = !pass.fullscreen();
-            boolean skyOverlay = pass.name().equals("gbuffers_skytextured");
+            boolean skyOverlay = stars || pass.name().equals("gbuffers_skytextured");
             boolean worldDepth = geometry && !skyOverlay && !pass.name().equals("gbuffers_skybasic");
             VkPipelineDepthStencilStateCreateInfo ds = VkPipelineDepthStencilStateCreateInfo.calloc(stack).sType$Default()
                 .depthTestEnable(worldDepth).depthWriteEnable(worldDepth)
@@ -475,6 +481,7 @@ public final class IrisForwardExecutor implements AutoCloseable {
                 .logicOpEnable(false).pAttachments(blend);
 
             int[] formats = new int[dbs.size()];
+            var skyFormatProperties = skyOverlay ? VkFormatProperties.calloc(stack) : null;
             for (int i = 0; i < dbs.size(); i++) {
                 int index = dbs.get(i);
                 formats[i] = switch (pass.family()) {
@@ -484,6 +491,11 @@ public final class IrisForwardExecutor implements AutoCloseable {
                 };
                 if (formats[i] < 0) {
                     throw new RtFailure("iris_fwd_format:" + pass.name(), "colortex" + dbs.get(i) + " format unknown");
+                }
+                if (skyOverlay) {
+                    VK10.vkGetPhysicalDeviceFormatProperties(device.getPhysicalDevice(), formats[i], skyFormatProperties);
+                    blend.get(i).blendEnable((skyFormatProperties.optimalTilingFeatures()
+                        & VK10.VK_FORMAT_FEATURE_COLOR_ATTACHMENT_BLEND_BIT) != 0);
                 }
             }
             VkPipelineRenderingCreateInfo rendering = VkPipelineRenderingCreateInfo.calloc(stack).sType$Default()
@@ -754,7 +766,8 @@ public final class IrisForwardExecutor implements AutoCloseable {
                 }
                 boolean geometryPass = !pass.fullscreen() && pass.family() != ProgramName.Family.SHADOW;
                 GpuMesh geometry = geometryPass ? gpuMeshes.get(meshKey(pass.name())) : null;
-                if (geometryPass && geometry == null) {
+                GpuMesh stars = pass.name().equals("gbuffers_skybasic") ? gpuMeshes.get("skyStars") : null;
+                if (geometryPass && geometry == null && stars == null) {
                     if (loggedSkips.add(pass.name())) {
                         LOGGER.info("[VKB-IRIS] skip {}: no geometry source this frame", pass.name());
                     }
@@ -777,7 +790,14 @@ public final class IrisForwardExecutor implements AutoCloseable {
                 if (pass.family() == ProgramName.Family.SHADOW) {
                     recordShadow(cmd, stack, pass, pipe, slot, i, gpuMeshes);
                 } else if (!pass.fullscreen()) {
-                    recordGeometry(cmd, stack, pass, pipe, slot, i, geometry);
+                    if (geometry != null) recordGeometry(cmd, stack, pass, pipe, slot, i, geometry);
+                    if (stars != null) {
+                        if (geometry != null) VkBarriers.fullMemoryBarrier(cmd);
+                        recordGeometry(cmd, stack, pass, pipelines.get(STARS_PIPELINE), slot, i, stars);
+                        if (loggedSkips.add("draw:gbuffers_skybasic/stars")) {
+                            LOGGER.info("[VKB-IRIS] recorded gbuffers_skybasic stars from the game mesh");
+                        }
+                    }
                 } else {
                     recordFullscreen(cmd, stack, pass, pipe, slot, i, in);
                 }
