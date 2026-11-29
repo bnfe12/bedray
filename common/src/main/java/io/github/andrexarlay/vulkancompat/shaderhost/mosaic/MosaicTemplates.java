@@ -85,7 +85,8 @@ public final class MosaicTemplates {
             + " the game's own image, with a grade: shadows on any GPU.", chain("voxelSunShadow", "colorGrade")));
         ALL.add(new Template("Shader pack look (no RT)", "Rendering", "Sun shadows through the world volume, ambient"
             + " occlusion, light shafts, distance fog, a grade and a vignette over the game's image: the classic shader pack"
-            + " look on any GPU. Add the Bloom chain for glow.", chain("voxelSunShadow", "ssao", "godRays", "depthFog", "colorGrade", "vignette")));
+            + " look on any GPU. Add the Bloom chain for glow.", tune(chain("voxelSunShadow", "ssao", "godRays", "depthFog", "colorGrade", "vignette"),
+                "colorGrade", "exposure", 0.1, "saturation", 1.12, "contrast", 1.06, "tint", new double[] {1.05, 1.0, 0.93})));
         ALL.add(new Template("Voxel world", "Rendering", "Draws the world volume by itself: works with every renderer,"
             + " no ray tracing hardware needed.", chain("voxelRender")));
         ALL.add(new Template("Voxel path-traced GI", "Rendering", "Light bounces between blocks on top of the image.",
@@ -321,7 +322,9 @@ public final class MosaicTemplates {
         root.add("functions", fns);
         root.add("nodes", nodes);
         root.add("frames", frames);
-        return root.toString();
+        // calmer than the raw curve: ACES saturates bright grass, a fully clouded sky hides the sun
+        String json = tune(tune(root.toString(), "ae", "compensation", -0.4), "tone", "saturation", 0.88);
+        return tune(json, "cloudRay", "coverage", 0.38);
     }
 
     /** One function alone, every required input fed by a source of its kind, its result shown (vec3: as xyzx): checks and docs. */
@@ -375,6 +378,24 @@ public final class MosaicTemplates {
     }
 
     public static List<Template> all() { return List.copyOf(ALL); }
+
+    /** Sets inputs of one node of a template ("name", value, ...; a value is a number or a double[] for vectors). */
+    static String tune(String json, String nodeId, Object... pairs) {
+        JsonObject root = com.google.gson.JsonParser.parseString(json).getAsJsonObject();
+        for (var e : root.getAsJsonArray("nodes")) {
+            JsonObject n = e.getAsJsonObject();
+            if (!n.get("id").getAsString().equals(nodeId)) continue;
+            JsonObject defs = n.has("defaults") ? n.getAsJsonObject("defaults") : new JsonObject();
+            for (int i = 0; i + 1 < pairs.length; i += 2) {
+                JsonArray a = new JsonArray();
+                if (pairs[i + 1] instanceof double[] v) for (double x : v) a.add(x);
+                else a.add(((Number) pairs[i + 1]).doubleValue());
+                defs.add((String) pairs[i], a);
+            }
+            n.add("defaults", defs);
+        }
+        return new GsonBuilder().setPrettyPrinting().disableHtmlEscaping().create().toJson(root);
+    }
 
     /** A long chain laid out in rows that all read left to right (like text, the output last on the right), so a fitted view stays readable. */
     static String zigzag(String json) {

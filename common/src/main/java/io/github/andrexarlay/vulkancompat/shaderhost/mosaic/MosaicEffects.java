@@ -66,7 +66,7 @@ public final class MosaicEffects {
 
     // ---------------------------------------------------------------- post effects
     static {
-        add("vec4 vignette(vec4 color, vec2 uv, float strength = 0.6, float radius = 0.75, float softness = 0.45, vec3 tint = vec3(0.0))", "Vignette",
+        add("vec4 vignette(vec4 color, vec2 uv, float strength = 0.35, float radius = 0.95, float softness = 0.6, vec3 tint = vec3(0.0))", "Vignette",
             "Darkens (or tints) the corners of the screen: radius where it starts, softness of the edge.", """
             float v = smoothstep(radius, radius - softness, length(uv - 0.5) * 1.4142);
             return vec4(mix(mix(color.rgb, tint, strength), color.rgb, v), color.a);""");
@@ -98,7 +98,8 @@ public final class MosaicEffects {
         add("vec4 depthFog(vec4 color, vec2 uv, vec3 fogColor = vec3(0.62, 0.72, 0.85), float start = 16, float end = 160, float density = 1, float skyAmount = 0)",
             "Distance fog", "Fades distant blocks into a fog colour between start and end (blocks); density scales it, skyAmount fogs the sky too.", """
             float d = mosaicDepth(uv);
-            float f = d >= 1.0e5 ? skyAmount : clamp(smoothstep(start, end, d) * density, 0.0, 1.0);
+            bool cloud = d < 1.0e5 && mosaicHitMaterial(uv) < 1.0 && mosaicWorldPos(uv).y > 160.0; // the game's clouds belong to the sky
+            float f = d >= 1.0e5 || cloud ? skyAmount : clamp(smoothstep(start, end, d) * density, 0.0, 1.0);
             return vec4(mix(color.rgb, fogColor, f), color.a);""");
         add("vec4 posterize(vec4 color, float steps = 6)", "Posterize",
             "Reduces colours to a few bands (comic / toon look).", """
@@ -240,6 +241,7 @@ public final class MosaicEffects {
                 + " hits closer than selfHit are the pixel's own block. Works with every renderer; caves keep their own darkness.", """
             float t = mosaicDepth(uv);
             if (t >= 1.0e5) return color;
+            if (mosaicHitMaterial(uv) < 1.0 && mosaicWorldPos(uv).y > 160.0) return color; // clouds: lit by the sky, not shadowed by blocks
             vec3 n = mosaicNormal(uv), n2;
             float m2;
             vec3 L = mosaicSunDir();
