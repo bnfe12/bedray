@@ -1061,7 +1061,8 @@ final class StudioApp {
             return;
         }
         StudioChooser fc = new StudioChooser();
-        fc.setSelectedFile(new java.io.File("mosaic.export.comp"));
+        boolean isSlang = model.generated.source().contains("[[vk::binding");
+        fc.setSelectedFile(new java.io.File(isSlang ? "mosaic.export.slang" : "mosaic.export.comp"));
         if (fc.showSaveDialog(main) != JFileChooser.APPROVE_OPTION) return;
         try {
             if (model.generated != null) Files.writeString(fc.getSelectedFile().toPath(), model.generated.source());

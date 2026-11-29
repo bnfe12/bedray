@@ -882,6 +882,32 @@ final class StudioWidgets {
         g.dispose();
     }
 
+    /** Grey hint text in an empty text field (it keeps its own border; the hint paints over the empty inside). */
+    static <T extends javax.swing.text.JTextComponent> T hint(T field, String hint) {
+        javax.swing.border.Border inner = field.getBorder();
+        field.setBorder(new javax.swing.border.Border() {
+            @Override public void paintBorder(Component c, Graphics g, int x, int y, int w, int h) {
+                if (inner != null) inner.paintBorder(c, g, x, y, w, h);
+                if (!field.getText().isEmpty()) return;
+                Graphics2D g2 = smooth(g.create());
+                Insets in = getBorderInsets(c);
+                g2.setFont(StudioUi.UI);
+                g2.setColor(StudioUi.FAINT);
+                FontMetrics fm = g2.getFontMetrics();
+                g2.drawString(hint, x + in.left + 2, y + (h - fm.getHeight()) / 2 + fm.getAscent());
+                g2.dispose();
+            }
+            @Override public Insets getBorderInsets(Component c) { return inner == null ? new Insets(2, 6, 2, 6) : inner.getBorderInsets(c); }
+            @Override public boolean isBorderOpaque() { return inner != null && inner.isBorderOpaque(); }
+        });
+        field.getDocument().addDocumentListener(new javax.swing.event.DocumentListener() {
+            public void insertUpdate(javax.swing.event.DocumentEvent e) { field.repaint(); }
+            public void removeUpdate(javax.swing.event.DocumentEvent e) { field.repaint(); }
+            public void changedUpdate(javax.swing.event.DocumentEvent e) { field.repaint(); }
+        });
+        return field;
+    }
+
     static class OverflowBar extends JPanel {
         private final JButton more = new JButton("»");
         private final java.util.List<Component> tools = new java.util.ArrayList<>();

@@ -116,7 +116,7 @@ final class SettingsWindow extends Dock.StudioWindow {
             tab = pages.indexOf(side.getSelectedValue());
             cards.show(content, side.getSelectedValue().title());
         });
-        JTextField search = field("");
+        JTextField search = StudioWidgets.hint(field(""), "Search settings");
         search.setToolTipText("Find a setting");
         search.getDocument().addDocumentListener(onText(() -> {
             String q = search.getText().trim().toLowerCase(java.util.Locale.ROOT);
@@ -240,10 +240,10 @@ final class SettingsWindow extends Dock.StudioWindow {
                 text.add(h);
             }
             r.add(text, BorderLayout.CENTER);
-            JPanel right = new JPanel(new BorderLayout());
+            JPanel right = new JPanel(new GridBagLayout()); // the control keeps its own height, centred beside a long help text
             right.setOpaque(false);
             field.setPreferredSize(new Dimension(Math.max(170, Math.min(240, field.getPreferredSize().width)), field.getPreferredSize().height));
-            right.add(field, BorderLayout.CENTER);
+            right.add(field);
             r.add(right, BorderLayout.EAST);
             add(r, label + " " + (help == null ? "" : help));
         }

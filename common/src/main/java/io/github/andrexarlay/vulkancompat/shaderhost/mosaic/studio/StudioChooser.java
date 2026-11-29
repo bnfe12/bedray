@@ -87,7 +87,7 @@ final class StudioChooser {
         DefaultListModel<Path> items = new DefaultListModel<>();
         JList<Path> list = new JList<>(items);
         JTextField path = field("");
-        JTextField filter = field("");
+        JTextField filter = StudioWidgets.hint(field(""), "Filter");
         filter.setToolTipText("Filter by name");
         JTextField name = field(suggestedName);
         JLabel status = label(" ", FAINT);

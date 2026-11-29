@@ -107,7 +107,7 @@ final class Panels {
 
     static final class PalettePanel extends Listening {
         final JPanel root = new JPanel(new BorderLayout(0, 6));
-        final JTextField search = field("");
+        final JTextField search = StudioWidgets.hint(field(""), "Search nodes");
         final NodeTree tree;
         int functionsSeen = -1, hiddenSeen = -1;
 
@@ -812,7 +812,7 @@ final class Panels {
 
     static final class KeysPanel extends Listening {
         final JPanel root = new JPanel(new BorderLayout(0, 6));
-        final JTextField search = field("");
+        final JTextField search = StudioWidgets.hint(field(""), "Search keys");
         final JTextArea text = new JTextArea();
 
         KeysPanel(StudioModel m) {

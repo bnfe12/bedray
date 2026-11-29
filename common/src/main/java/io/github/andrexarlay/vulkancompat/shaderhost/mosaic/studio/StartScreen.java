@@ -309,7 +309,7 @@ final class StartScreen extends JFrame {
         JPanel actions = new JPanel(new GridLayout(1, count, 14, 0)) {
             @Override public void doLayout() {
                 GridLayout gl = (GridLayout) getLayout();
-                int cols = Math.clamp((getWidth() - 16 + 14) / (156 + 14), 1, count);
+                int cols = Math.clamp((getWidth() - 16 + 14) / (184 + 14), 1, count); // wide enough for the second line
                 if (gl.getColumns() != cols) {
                     gl.setColumns(cols);
                     gl.setRows(0);

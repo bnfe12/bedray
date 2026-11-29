@@ -17,7 +17,7 @@ final class GuidePanel implements Panels.Panel {
             <h2>Mosaic Studio</h2>
             <p>Studio is where Bedray is built from nodes. Three workspaces sit in the top bar:</p>
             <ul>
-            <li><b>Shaders</b>: post effects and whole frames as graphs (GLSL / Slang), with a GPU preview and the game's own frame.</li>
+            <li><b>Shaders</b>: post effects and whole frames as graphs, compiled as Slang for Vulkan like the game, with a GPU preview and the game's own frame.</li>
             <li><b>Materials</b>: the surface of every block, item and entity texture (PBR maps, paint, UV).</li>
             <li><b>Renderer</b>: Bedray itself. The frame is a chain of stages; each stage opens into the modules and functions it is made of,
             and each function opens into its body as nodes.</li>
@@ -92,7 +92,7 @@ final class GuidePanel implements Panels.Panel {
         {"Shaders and passes", """
             <h2>Shader graphs</h2>
             <ul>
-            <li>A shader graph ends in an Output; Studio writes GLSL or Slang, compiles it and previews it on the GPU.</li>
+            <li>A shader graph ends in an Output; Studio writes Slang, compiles it with slangc and previews it on the GPU (GLSL only in the legacy mode).</li>
             <li><b>Buffer</b> nodes split a graph into passes (bloom and blur chains); History reads the last frame.</li>
             <li>World nodes read the scene: depth, normals, materials, sun direction, rain, thunder, temperature, sky and fog colour.</li>
             <li>The Shader browser imports Iris packs and exports graphs.</li>

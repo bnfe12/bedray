@@ -48,7 +48,7 @@ final class MaterialPanels {
         final JComboBox<Object> instance = new JComboBox<>();
         final JLabel versionNote = label("", WARN);
         private boolean fillingInstances;
-        final JTextField search = field("");
+        final JTextField search = StudioWidgets.hint(field(""), "Search textures");
         final StudioWidgets.Segmented<String> group = new StudioWidgets.Segmented<String>()
             .add("all", "All", null, "Every texture")
             .add("block", "Blocks", StudioWidgets.glyph("vanilla", new Color(0x7FB069)), "textures/block")

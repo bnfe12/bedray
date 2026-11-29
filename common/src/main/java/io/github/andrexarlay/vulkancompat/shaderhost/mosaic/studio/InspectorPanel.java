@@ -864,7 +864,7 @@ final class InspectorPanel extends Panels.Listening {
             content.add(text("Numbers every node builds on (sky, sun path, ray lengths, material colours). Saved with this graph; Enter applies,"
                 + " the slider applies on release, Reset puts one value back. A dot marks a changed value.", FAINT));
         java.util.List<Object[]> rows = new java.util.ArrayList<>(); // {lower-case text, components...}
-        JTextField filter = field("");
+        JTextField filter = StudioWidgets.hint(field(""), "Filter settings");
         filter.setToolTipText("Filter the graph settings by name, group or help");
         filter.setAlignmentX(0);
         filter.setMaximumSize(new Dimension(Integer.MAX_VALUE, filter.getPreferredSize().height));
