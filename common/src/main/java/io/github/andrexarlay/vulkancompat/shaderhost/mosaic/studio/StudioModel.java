@@ -1541,7 +1541,8 @@ final class StudioModel {
     void applyCode(MosaicDocument.FDef def, String signature, String body) {
         edit("Edit code of " + def.name, () -> {
             def.signature = signature.trim();
-            def.glsl = body;
+            def.slang = body; // the code is Slang; the legacy GLSL mode gets it translated
+            def.glsl = io.github.andrexarlay.vulkancompat.shaderhost.mosaic.MosaicSlang.toGlsl(body);
             if (MosaicEffects.get(def.name) != null) def.category = "My nodes";
         });
     }

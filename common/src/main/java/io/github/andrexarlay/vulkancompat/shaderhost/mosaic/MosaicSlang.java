@@ -72,6 +72,51 @@ public final class MosaicSlang {
         return null;
     }
 
+
+    private static final String[][] BACK = {
+        {"float2x2", "mat2"}, {"float3x3", "mat3"}, {"float4x4", "mat4"},
+        {"float2", "vec2"}, {"float3", "vec3"}, {"float4", "vec4"}, {"int2", "ivec2"}, {"int3", "ivec3"}, {"int4", "ivec4"},
+        {"uint2", "uvec2"}, {"uint3", "uvec3"}, {"uint4", "uvec4"}, {"bool2", "bvec2"}, {"bool3", "bvec3"}, {"bool4", "bvec4"},
+        {"lerp", "mix"}, {"frac", "fract"}, {"glslMod", "mod"}, {"rsqrt", "inversesqrt"}, {"ddx", "dFdx"}, {"ddy", "dFdy"}, {"atan2", "atan"}};
+
+    /**
+     * Node code written in Slang as GLSL, for the legacy GLSL mode: type names and intrinsics back, saturate(x) as
+     * clamp(x, 0.0, 1.0) and mul(a, b) as (a * b) (GLSL's column-major products, like the column-major Slang build).
+     */
+    public static String toGlsl(String slang) {
+        String s = slang;
+        s = rewrite(s, "saturate", a -> "clamp(" + a.get(0) + ", 0.0, 1.0)");
+        s = rewrite(s, "mul", a -> "((" + a.get(0) + ") * (" + a.get(1) + "))");
+        for (String[] w : BACK) s = s.replaceAll("\\b" + w[0] + "\\b", w[1]);
+        return s;
+    }
+
+    /** Replaces every call name(args...) (nested parentheses respected) by what make returns for its arguments. */
+    private static String rewrite(String s, String name, java.util.function.Function<List<String>, String> make) {
+        Matcher m = Pattern.compile("\\b" + name + "\\s*\\(").matcher(s);
+        StringBuilder out = new StringBuilder();
+        int last = 0;
+        while (m.find(last)) {
+            int open = m.end() - 1, depth = 0, i = open, argStart = open + 1;
+            List<String> args = new ArrayList<>();
+            for (; i < s.length(); i++) {
+                char c = s.charAt(i);
+                if (c == '(' || c == '[') depth++;
+                else if (c == ')' || c == ']') {
+                    if (--depth == 0) break;
+                } else if (c == ',' && depth == 1) {
+                    args.add(s.substring(argStart, i).trim());
+                    argStart = i + 1;
+                }
+            }
+            if (i >= s.length()) break;
+            args.add(s.substring(argStart, i).trim());
+            out.append(s, last, m.start()).append(rewrite(make.apply(args), name, make));
+            last = i + 1;
+        }
+        return out.append(s.substring(last)).toString();
+    }
+
     private static final Pattern ERROR = Pattern.compile("(?m)^error\\[E\\d+\\]: (.*)\\R\\s*-->\\s*.*?:(\\d+):(\\d+)");
 
     /** Compiles generated Slang (see {@link MosaicCodegen#generate} with slang = true) to SPIR-V. */

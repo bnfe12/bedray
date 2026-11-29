@@ -1209,10 +1209,12 @@ final class InspectorPanel extends Panels.Listening {
 
     private void code(MosaicDocument.FDef def) {
         content.add(section("Signature"));
-        JTextField sig = field(def.signature);
+        // node code is Slang (what the game and the preview compile); older graphs that only carry GLSL are shown translated
+        JTextField sig = field(def.signature == null ? "" : io.github.andrexarlay.vulkancompat.shaderhost.mosaic.MosaicSlang.fromGlsl(def.signature));
         content.add(sig);
-        content.add(section("Code"));
-        JTextArea body = new JTextArea(def.glsl, 10, 20);
+        content.add(section("Code (Slang)"));
+        JTextArea body = new JTextArea(def.slang != null ? def.slang
+            : io.github.andrexarlay.vulkancompat.shaderhost.mosaic.MosaicSlang.fromGlsl(def.glsl == null ? "" : def.glsl), 10, 20);
         body.setFont(MONO);
         body.setBackground(CODE_BG);
         body.setForeground(TEXT);
@@ -1223,7 +1225,7 @@ final class InspectorPanel extends Panels.Listening {
         sp.setPreferredSize(new Dimension(width, 200));
         sp.setMaximumSize(new Dimension(Integer.MAX_VALUE, 360));
         content.add(sp);
-        content.add(text("Ctrl+Enter applies. Helpers: mosaicScene(uv), mosaicDepth(uv), mosaicNormal(uv), mosaicHitPos(uv), "
+        content.add(text("Slang: float3, lerp, frac, mul(m, v). Ctrl+Enter applies. Helpers: mosaicScene(uv), mosaicDepth(uv), mosaicNormal(uv), mosaicHitPos(uv), "
             + "mosaicTrace(o,d,tMax), mosaicShadow(o,d), mosaicVoxelTrace(...), mosaicMaterialAt(p), mosaicSkyLightAt(p), "
             + "mosaicSky(dir), mosaicSunDir(), frame.timing.x", FAINT));
         Runnable apply = () -> model.applyCode(def, sig.getText(), body.getText());

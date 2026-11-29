@@ -16,7 +16,7 @@ to Minecraft, or without it.
 
 | Area | What you get |
 |---|---|
-| **Shaders** | Node graphs for the custom ray-tracing stage: Blender-style math, colour, textures and noise, ray and world nodes, a library of effects, your own nodes in code. Errors land on the node that caused them. Compiled through Slang (in the studio or in the game) with GLSL as the fallback. |
+| **Shaders** | Node graphs for the custom ray-tracing stage: Blender-style math, colour, textures and noise, ray and world nodes, a library of effects, your own nodes in code. Errors land on the node that caused them. Everything is Slang for Vulkan: node code (the library and your own nodes) is written in Slang, the preview, its world and the game compile the same Slang with slangc (-O3). GLSL is only the legacy mode (Settings > Compiler > Preview shaders), derived from the Slang. |
 | **Materials** | A Principled BSDF graph per block, item or entity texture, baked into LabPBR `_s` / `_n` maps and the albedo of a resource pack that the game reloads by itself. |
 | **Texturing** | The real block model in the preview (fences, stairs, plants...), UV layout with seams, pixel painting (brush, eraser, fill, picker) on the UV view or straight on the model. |
 | **Library** | Textures of Minecraft (26.3 first), resource packs and mods of every game instance found in the official launcher, Prism / MultiMC, CurseForge, Modrinth, ATLauncher and GDLauncher. |
