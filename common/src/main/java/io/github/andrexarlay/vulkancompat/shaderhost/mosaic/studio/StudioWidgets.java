@@ -818,6 +818,70 @@ final class StudioWidgets {
      * One row of tools that never wraps and never gets in the picture's way: what does not fit goes behind a » button
      * (the tools themselves move into its menu while it is open). Any panel width works, down to the » alone.
      */
+    /** s shortened in the middle ("acacia_d...bottom") to fit w pixels. */
+    static String fitMiddle(String s, FontMetrics fm, int w) {
+        if (s == null || fm.stringWidth(s) <= w) return s;
+        String dots = "\u2026";
+        int keep = s.length();
+        while (keep > 2) {
+            keep--;
+            int head = (keep + 1) / 2, tail = keep - head;
+            String t = s.substring(0, head) + dots + s.substring(s.length() - tail);
+            if (fm.stringWidth(t) <= w) return t;
+        }
+        return dots;
+    }
+
+    /** Text broken into lines of at most w pixels; words longer than a line (paths) break anywhere. */
+    static java.util.List<String> wrapLines(String text, FontMetrics fm, int w) {
+        java.util.List<String> out = new java.util.ArrayList<>();
+        for (String para : text.split("\n", -1)) {
+            StringBuilder line = new StringBuilder();
+            for (String word : para.split(" ")) {
+                String sep = line.length() == 0 ? "" : " ";
+                if (fm.stringWidth(line + sep + word) <= w) {
+                    line.append(sep).append(word);
+                    continue;
+                }
+                if (line.length() > 0) {
+                    out.add(line.toString());
+                    line.setLength(0);
+                }
+                while (fm.stringWidth(word) > w && word.length() > 1) { // a path: cut it where it no longer fits
+                    int n = word.length();
+                    while (n > 1 && fm.stringWidth(word.substring(0, n)) > w) n--;
+                    out.add(word.substring(0, n));
+                    word = word.substring(n);
+                }
+                line.append(word);
+            }
+            out.add(line.toString());
+        }
+        return out;
+    }
+
+    /** The empty state of a list or view: a title and a wrapped explanation, centred. */
+    static void paintEmpty(Graphics g0, Component c, String title, String text) {
+        Graphics2D g = smooth(g0.create());
+        int w = c.getWidth(), maxW = Math.max(60, Math.min(320, w - 32));
+        Font tfnt = StudioUi.UI.deriveFont(Font.BOLD);
+        FontMetrics tf = g.getFontMetrics(tfnt), bf = g.getFontMetrics(StudioUi.UI_S);
+        java.util.List<String> lines = text == null || text.isEmpty() ? java.util.List.of() : wrapLines(text, bf, maxW);
+        int h = tf.getHeight() + 6 + lines.size() * bf.getHeight();
+        int y = Math.max(12, (c.getHeight() - h) / 2) + tf.getAscent();
+        g.setFont(tfnt);
+        g.setColor(StudioUi.MUTED);
+        g.drawString(title, (w - tf.stringWidth(title)) / 2, y);
+        y += tf.getDescent() + 6 + bf.getAscent();
+        g.setFont(StudioUi.UI_S);
+        g.setColor(StudioUi.FAINT);
+        for (String l : lines) {
+            g.drawString(l, (w - bf.stringWidth(l)) / 2, y);
+            y += bf.getHeight();
+        }
+        g.dispose();
+    }
+
     static class OverflowBar extends JPanel {
         private final JButton more = new JButton("»");
         private final java.util.List<Component> tools = new java.util.ArrayList<>();

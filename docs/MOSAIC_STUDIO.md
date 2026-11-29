@@ -29,6 +29,9 @@ to Minecraft, or without it.
 
 A node with more than six inputs shows only the required, wired and changed ones; the rest are edited in Properties
 ("+N more" on the node). Ctrl+H (or the right-click menu) shows every input of the selected nodes, to wire one.
+While you drag a wire, every socket it can end on gets a ring and the wire snaps to the nearest one, so you can let go
+near it instead of on it. The node under the mouse lifts a little, and dots run along the selected node's wires
+(Settings > Look > Animations turns the motion off).
 
 ## Projects and GitHub
 

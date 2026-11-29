@@ -444,6 +444,7 @@ final class Panels {
 
     /** The game's real render of this graph: after / before / split / side-by-side / against any earlier result. */
     static final class ResultPanel extends Listening {
+        JScrollPane stripScroll;
         enum Mode { AFTER("With shader"), BEFORE("Minecraft (no shader)"), SPLIT("Split slider"), SIDE("Side by side"), HISTORY("Compare with earlier");
             final String label;
             Mode(String l) { label = l; }
@@ -548,9 +549,10 @@ final class Panels {
                     if (e.getClickCount() == 2 && strip.getSelectedValue() != null) model.jumpTo(strip.getSelectedValue().step());
                 }
             });
-            JScrollPane sp = scroll(strip);
-            sp.setPreferredSize(new Dimension(100, 92));
-            root.add(sp, BorderLayout.SOUTH);
+            stripScroll = scroll(strip);
+            stripScroll.setPreferredSize(new Dimension(100, 92));
+            stripScroll.setVisible(false); // no frames yet: the view gets the room
+            root.add(stripScroll, BorderLayout.SOUTH);
             refresh();
         }
 
@@ -564,23 +566,20 @@ final class Panels {
                 g.setFont(UI);
                 String[] paragraphs = {"No frame from the game yet.",
                     "1. Save this graph into a folder shader pack: <minecraft>/shaderpacks/<name>/shaders/bedray/mosaic.json",
-                    "2. Start Minecraft with Bedray and -Dbedray.customrt=<name>",
+                    "2. Play (File > Play) and choose this pack, or start Minecraft with -Dbedray.customrt=<name>",
                     "3. The game sends the real render here a few times per second, before and after your shader.",
                     "Game: " + model.gameStatus};
                 FontMetrics fm = g.getFontMetrics();
                 int y = 24, maxW = Math.max(80, w - 32);
+                boolean head = true;
                 for (String para : paragraphs) {
-                    StringBuilder line = new StringBuilder();
-                    for (String word : para.split(" ")) {
-                        if (fm.stringWidth(line + word) > maxW && line.length() > 0) {
-                            g.drawString(line.toString(), 16, y);
-                            y += fm.getHeight();
-                            line.setLength(0);
-                        }
-                        line.append(word).append(' ');
+                    g.setColor(head ? TEXT : MUTED);
+                    head = false;
+                    for (String line : StudioWidgets.wrapLines(para, fm, maxW)) {
+                        g.drawString(line, 16, y);
+                        y += fm.getHeight();
                     }
-                    g.drawString(line.toString(), 16, y);
-                    y += fm.getHeight() + 6;
+                    y += 6;
                 }
                 return;
             }
@@ -637,6 +636,10 @@ final class Panels {
                 shots.clear();
                 model.shots.forEach(shots::addElement);
                 if (sel != null) strip.setSelectedValue(sel, false);
+            }
+            if (stripScroll != null && stripScroll.isVisible() == shots.isEmpty()) {
+                stripScroll.setVisible(!shots.isEmpty());
+                root.revalidate();
             }
             view.repaint();
         }

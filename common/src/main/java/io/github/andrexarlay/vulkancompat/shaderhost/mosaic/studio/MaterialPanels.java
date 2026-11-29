@@ -56,7 +56,16 @@ final class MaterialPanels {
             .add("entity", "Entities", StudioWidgets.glyph("shader", new Color(0xD08A4A)), "textures/entity")
             .add("other", "Other", StudioWidgets.glyph("dot", null), "GUI, particles, environment, ...");
         final DefaultListModel<String> entries = new DefaultListModel<>();
-        final JList<String> grid = new JList<>(entries);
+        final JList<String> grid = new JList<>(entries) {
+            @Override protected void paintComponent(Graphics g) {
+                super.paintComponent(g);
+                if (getModel().getSize() > 0) return;
+                if (source.getSelectedItem() == null) StudioWidgets.paintEmpty(g, this, "No textures",
+                    "Choose a game instance above, or Game folder..., to browse Minecraft's textures.");
+                else if (all.isEmpty()) StudioWidgets.paintEmpty(g, this, "Reading textures...", null);
+                else StudioWidgets.paintEmpty(g, this, "Nothing matches", "Try another name or group.");
+            }
+        };
         final JLabel footer = label("", FAINT);
         static final int THUMB = 48;
         private List<String> all = List.of();
@@ -98,6 +107,9 @@ final class MaterialPanels {
             grid.setLayoutOrientation(JList.HORIZONTAL_WRAP);
             grid.setVisibleRowCount(-1);
             grid.setFixedCellWidth(THUMB + 22);
+            grid.addComponentListener(new java.awt.event.ComponentAdapter() { // whole columns: the cells share the width
+                @Override public void componentResized(java.awt.event.ComponentEvent e) { fitColumns(); }
+            });
             grid.setFixedCellHeight(THUMB + 26);
             grid.setBackground(PANEL);
             grid.setCellRenderer(new DefaultListCellRenderer() {
@@ -115,10 +127,8 @@ final class MaterialPanels {
                         });
                     }
                     c.setIcon(t == null ? new ImageIcon(new BufferedImage(THUMB, THUMB, BufferedImage.TYPE_INT_ARGB)) : new ImageIcon(t));
-                    String name = StudioLibrary.shortName(entry);
-                    c.setText("<html><div style='width:" + (THUMB + 8) + "px;text-align:center'>" + esc(name.length() > 14 ? name.substring(0, 13) + "..." : name)
-                        + "</div></html>");
                     c.setFont(UI_S);
+                    c.setText(StudioWidgets.fitMiddle(StudioLibrary.shortName(entry), c.getFontMetrics(UI_S), Math.max(20, l.getFixedCellWidth() - 8)));
                     c.setVerticalTextPosition(SwingConstants.BOTTOM);
                     c.setHorizontalTextPosition(SwingConstants.CENTER);
                     c.setHorizontalAlignment(SwingConstants.CENTER);
@@ -154,17 +164,22 @@ final class MaterialPanels {
             bottom.setOpaque(false);
             footer.setFont(UI_S);
             bottom.add(footer, BorderLayout.NORTH);
-            JPanel buttons = new JPanel(new FlowLayout(FlowLayout.LEFT, 4, 0));
-            buttons.setOpaque(false);
-            buttons.add(button("Import images...", "Copy PNG/JPG files into the project to use as maps", this::importFiles));
-            buttons.add(button("Game folder...", "The Minecraft folder with Bedray: materials go to its resourcepacks/", this::chooseGame));
-            buttons.add(button("Refresh", "Look for launchers, jars, packs and mods again", () -> {
+            StudioWidgets.OverflowBar buttons = new StudioWidgets.OverflowBar(4);
+            buttons.tool(button("Import images...", "Copy PNG/JPG files into the project to use as maps", this::importFiles));
+            buttons.tool(button("Game folder...", "The Minecraft folder with Bedray: materials go to its resourcepacks/", this::chooseGame));
+            buttons.tool(button("Refresh", "Look for launchers, jars, packs and mods again", () -> {
                 StudioLibrary.forgetInstances();
                 reloadSources();
             }));
             bottom.add(buttons, BorderLayout.CENTER);
             root.add(bottom, BorderLayout.SOUTH);
             reloadSources();
+        }
+
+        void fitColumns() {
+            int w = grid.getParent() == null ? grid.getWidth() : grid.getParent().getWidth();
+            int base = THUMB + 22, cols = Math.max(1, w / base), cell = Math.max(base, w / cols);
+            if (grid.getFixedCellWidth() != cell) grid.setFixedCellWidth(cell);
         }
 
         void fillInstances() {
@@ -226,7 +241,9 @@ final class MaterialPanels {
             entries.clear();
             shown.forEach(entries::addElement);
             Path game = StudioLibrary.gameDir(model);
-            footer.setText(shown.size() + " of " + all.size() + " textures   -   game folder: " + (game == null ? "not set" : game.getFileName()));
+            footer.setText((shown.size() == all.size() ? all.size() + " textures" : shown.size() + " of " + all.size() + " textures")
+                + (game == null ? "  ·  no game folder" : ""));
+            footer.setToolTipText("Game folder: " + (game == null ? "not set (Game folder... or Library > game instance)" : game));
             footer.setToolTipText(game == null ? "Materials are kept in ~/.bedray/studio until a game folder is set" : game.toString());
         }
 

@@ -891,7 +891,7 @@ final class StudioModel {
                         java.nio.file.StandardCopyOption.ATOMIC_MOVE);
                 }
                 materialStatus = "Baked " + b.w() + "x" + b.h() + " (" + String.join(", ", wrote) + ")"
-                    + (game == null ? " - set the game folder (Library) so Minecraft picks it up" : " - Minecraft reloads it");
+                    + (game == null ? "  ·  no game folder (Library > Game folder...)" : "  ·  Minecraft reloads it");
             } catch (Exception e) {
                 materialStatus = "Could not write the material: " + e.getMessage();
             }

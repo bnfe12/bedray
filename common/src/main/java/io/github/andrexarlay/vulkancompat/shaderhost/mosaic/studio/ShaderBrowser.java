@@ -38,7 +38,15 @@ final class ShaderBrowser extends Panels.Listening {
 
     final JPanel root = new JPanel(new BorderLayout(0, 6));
     final DefaultListModel<Pack> packs = new DefaultListModel<>();
-    final JList<Pack> grid = new JList<>(packs);
+    final JList<Pack> grid = new JList<>(packs) {
+        @Override protected void paintComponent(Graphics g) {
+            super.paintComponent(g);
+            if (getModel().getSize() > 0) return;
+            if (dir() == null) StudioWidgets.paintEmpty(g, this, "No game folder",
+                "Choose a game instance in the Library (or Settings) to see its shader packs here.");
+            else StudioWidgets.paintEmpty(g, this, "No shader packs yet", "New Mosaic pack... starts one from a template; Import zip... adds packs you have.");
+        }
+    };
     final JLabel footer = label("", FAINT);
     static final int W = 150, H = 86;
     private final java.util.Map<Path, Image> thumbs = new java.util.concurrent.ConcurrentHashMap<>();
@@ -80,17 +88,16 @@ final class ShaderBrowser extends Panels.Listening {
         south.setOpaque(false);
         footer.setFont(UI_S);
         south.add(footer, BorderLayout.NORTH);
-        JPanel buttons = new JPanel(new FlowLayout(FlowLayout.LEFT, 4, 0));
-        buttons.setOpaque(false);
-        buttons.add(button("Open", "Mosaic graph: open in a tab. Iris pack: use it in the game", () -> {
+        StudioWidgets.OverflowBar buttons = new StudioWidgets.OverflowBar(4);
+        buttons.tool(button("Open", "Mosaic graph: open in a tab. Iris pack: use it in the game", () -> {
             if (grid.getSelectedValue() != null) open(grid.getSelectedValue());
         }));
-        buttons.add(button("New Mosaic pack...", "A new shader pack with a Mosaic graph from a template", this::newPack));
-        buttons.add(button("Import zip...", "Copy shader pack zips (Iris or Mosaic) into the game's shaderpacks", this::importZip));
-        buttons.add(button("Export zip...", "The selected pack as a zip to share or publish", this::exportZip));
-        buttons.add(button("Export as Iris pack", "The selected Mosaic graph as an Iris shader pack zip (one composite pass) next to it in"
+        buttons.tool(button("New Mosaic pack...", "A new shader pack with a Mosaic graph from a template", this::newPack));
+        buttons.tool(button("Import zip...", "Copy shader pack zips (Iris or Mosaic) into the game's shaderpacks", this::importZip));
+        buttons.tool(button("Export zip...", "The selected pack as a zip to share or publish", this::exportZip));
+        buttons.tool(button("Export as Iris pack", "The selected Mosaic graph as an Iris shader pack zip (one composite pass) next to it in"
             + " shaderpacks: screen-space graphs only, nodes Iris has nothing for are named", this::exportIris));
-        buttons.add(button("Folder", "Show the shaderpacks folder", () -> {
+        buttons.tool(button("Folder", "Show the shaderpacks folder", () -> {
             Path d = dir();
             try {
                 if (d != null) Desktop.getDesktop().open(d.toFile());
@@ -98,7 +105,7 @@ final class ShaderBrowser extends Panels.Listening {
                 // no desktop
             }
         }));
-        buttons.add(button("Refresh", null, this::reload));
+        buttons.tool(button("Refresh", null, this::reload));
         south.add(buttons, BorderLayout.CENTER);
         root.add(south, BorderLayout.SOUTH);
         reload();
@@ -135,8 +142,9 @@ final class ShaderBrowser extends Panels.Listening {
             }
         }
         found.forEach(packs::addElement);
-        footer.setText(d == null ? "Choose the game folder (Library > game instance) to see its shader packs"
-            : found.size() + " packs   -   " + d);
+        footer.setText(d == null ? "" : found.size() + (found.size() == 1 ? " pack" : " packs"));
+        footer.setToolTipText(d == null ? null : d.toString());
+        grid.repaint();
     }
 
     /** What a folder or zip in shaderpacks/ is. */

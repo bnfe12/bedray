@@ -50,6 +50,9 @@ final class GraphPanel extends JComponent {
     private double panStartX, panStartY;
     private String gestureBefore, gestureLabel;
     private Socket wireFrom;
+    /** The node under the mouse, its glow fading in (and out on the one it left). */
+    private MosaicDocument.ENode hoverNode, glowNode;
+    private final StudioWidgets.Anim hoverGlow = new StudioWidgets.Anim(this, 0f, 0.25f);
     private final List<Point> knife = new ArrayList<>();   // Ctrl+right drag: cut every wire the stroke crosses
     private final Runnable listener = this::repaint;
 
@@ -71,6 +74,7 @@ final class GraphPanel extends JComponent {
                     repaint();
                 }
                 mouseScreen = e.getPoint();
+                hover(nodeAt(e.getPoint()));
                 Tool t = toolAt(e.getPoint());
                 if (t != hoverTool) {
                     hoverTool = t;
@@ -84,6 +88,7 @@ final class GraphPanel extends JComponent {
                 setToolTipText(s == null ? nodeTip(e.getPoint()) : socketTip(s));
             }
             @Override public void mouseEntered(MouseEvent e) { model.activeGraph = GraphPanel.this; }
+            @Override public void mouseExited(MouseEvent e) { hover(null); }
             @Override public void mouseWheelMoved(MouseWheelEvent e) { wheel(e); }
             @Override public void mouseClicked(MouseEvent e) {
                 if (e.getClickCount() != 2 || !SwingUtilities.isLeftMouseButton(e)) return;
@@ -383,6 +388,51 @@ final class GraphPanel extends JComponent {
             for (int k = 0; k < outs.size(); k++) if (outSocket(n, k).distance(w) <= r) return new Socket(n, outs.get(k), false, outSocket(n, k));
         }
         return null;
+    }
+
+    /** While a wire is dragged: the nearest socket it can end on, within a short reach, so the wire snaps to it. */
+    Socket magnet(Point screen) {
+        if (wireFrom == null || screen == null) return null;
+        Point w = toWorld(screen);
+        double reach = Math.max(14, 26 / zoom), best = reach;
+        Socket found = null;
+        for (MosaicDocument.ENode n : model.doc.nodes) {
+            if (n == wireFrom.node) continue;
+            List<String> ports = wireFrom.input ? outputs(n) : inputs(n);
+            for (int k = 0; k < ports.size(); k++) {
+                Point p = wireFrom.input ? outSocket(n, k) : inSocket(n, k);
+                double d = p.distance(w);
+                if (d < best) {
+                    best = d;
+                    found = new Socket(n, ports.get(k), !wireFrom.input, p);
+                }
+            }
+        }
+        return found;
+    }
+
+    /** Verification aid: a wire dragged from n's first output to just short of the next node's first input. */
+    void debugWire(MosaicDocument.ENode n) {
+        if (outputs(n).isEmpty()) return;
+        wireFrom = new Socket(n, outputs(n).get(0), false, outSocket(n, 0));
+        for (MosaicDocument.ENode o : model.doc.nodes)
+            if (o != n && !inputs(o).isEmpty() && o.x > n.x) {
+                Point p = inSocket(o, 0);
+                mouseScreen = new Point((int) Math.round((p.x - 10) * zoom + panX), (int) Math.round((p.y + 8) * zoom + panY));
+                hover(o);
+                break;
+            }
+        repaint();
+    }
+
+    private void hover(MosaicDocument.ENode n) {
+        if (n == hoverNode) return;
+        hoverNode = n;
+        if (n != null) {
+            glowNode = n;
+            hoverGlow.value = 0;
+            hoverGlow.to(1);
+        } else hoverGlow.to(0);
     }
 
     MosaicDocument.ENode nodeAt(Point screen) {
@@ -745,6 +795,7 @@ final class GraphPanel extends JComponent {
         }
         if (wireFrom != null) {
             Socket target = socketAt(e.getPoint());
+            if (target == null || target.input == wireFrom.input) target = magnet(e.getPoint());
             MosaicDocument.ENode body = nodeAt(e.getPoint());
             Socket from = wireFrom;
             wireFrom = null;
@@ -1288,12 +1339,14 @@ final class GraphPanel extends JComponent {
                 if (hot) flow(g, wa, wb, c);
             }
         }
+        Socket snap = magnet(mouseScreen);
         if (wireFrom != null) {
-            Point mw = mouseWorld();
+            Point mw = snap != null ? snap.at() : mouseWorld();
             if (wireFrom.input) wire(g, mw, wireFrom.at, Color.WHITE);
             else wire(g, wireFrom.at, mw, Color.WHITE);
         }
         for (MosaicDocument.ENode n : model.doc.nodes) node(g, n);
+        if (wireFrom != null) candidates(g, snap);
         if (knife.size() > 1) {
             g.setColor(BAD);
             g.setStroke(new BasicStroke(1.5f, BasicStroke.CAP_ROUND, BasicStroke.JOIN_ROUND, 10, new float[] {6, 4}, 0));
@@ -1562,6 +1615,14 @@ final class GraphPanel extends JComponent {
         boolean err = probs.stream().anyMatch(p -> p.severity() == MosaicGraph.Severity.ERROR);
         boolean warn = !err && probs.stream().anyMatch(p -> p.severity() == MosaicGraph.Severity.WARNING);
         Color head = headColor(n);
+        float glow = n == glowNode ? hoverGlow.get() : 0f;
+        if (glow > 0.01f) { // the node under the mouse lifts a little: a softer, wider shadow and a halo
+            g.setColor(new Color(0, 0, 0, (int) (50 * glow)));
+            g.fill(new RoundRectangle2D.Double(n.x - 2, n.y + 2, w + 4, h + 8, 14, 14));
+            g.setColor(new Color(head.getRed(), head.getGreen(), head.getBlue(), (int) (70 * glow)));
+            g.setStroke(new BasicStroke(3f));
+            g.draw(new RoundRectangle2D.Double(n.x - 2.5, n.y - 2.5, w + 5, h + 5, 13, 13));
+        }
         g.setColor(new Color(0, 0, 0, 90));
         g.fill(new RoundRectangle2D.Double(n.x + 3, n.y + 4, w, h, 10, 10));
         g.setColor(NODE);
@@ -1669,6 +1730,30 @@ final class GraphPanel extends JComponent {
             y += fm.getHeight() - 1;
             g.drawString(l, n.x + 7, y);
         }
+    }
+
+    /** Every socket the dragged wire can end on gets a soft ring; the one it snaps to, a bright one. */
+    private void candidates(Graphics2D g, Socket snap) {
+        Stroke was = g.getStroke();
+        g.setStroke(new BasicStroke(1.4f));
+        for (MosaicDocument.ENode n : model.doc.nodes) {
+            if (n == wireFrom.node) continue;
+            int count = (wireFrom.input ? outputs(n) : inputs(n)).size();
+            for (int k = 0; k < count; k++) {
+                Point p = wireFrom.input ? outSocket(n, k) : inSocket(n, k);
+                g.setColor(new Color(SELECT.getRed(), SELECT.getGreen(), SELECT.getBlue(), 90));
+                g.drawOval(p.x - 8, p.y - 8, 16, 16);
+            }
+        }
+        if (snap != null) {
+            Point p = snap.at();
+            g.setColor(new Color(SELECT.getRed(), SELECT.getGreen(), SELECT.getBlue(), 70));
+            g.fillOval(p.x - 11, p.y - 11, 22, 22);
+            g.setStroke(new BasicStroke(2f));
+            g.setColor(Color.WHITE);
+            g.drawOval(p.x - 9, p.y - 9, 18, 18);
+        }
+        g.setStroke(was);
     }
 
     private void socket(Graphics2D g, Point p, Color c, boolean filled) {

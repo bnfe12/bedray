@@ -120,6 +120,7 @@ final class StudioApp {
                 String sel = System.getProperty("mosaic.selfshot.select");
                 MosaicDocument.ENode n = sel == null ? null : model.doc.byId(sel);
                 if (n != null) model.select(n);
+                if (n != null && Boolean.getBoolean("mosaic.selfshot.wire") && model.activeGraph != null) model.activeGraph.debugWire(n);
                 if (model.rendererDoc()) model.writeRenderer();
                 if (Boolean.getBoolean("mosaic.selfshot.dump")) {
                     Timer d = new Timer(1500, e2 -> System.out.println("LAYOUT " + Dock.saveAll(windows)));
@@ -1161,8 +1162,11 @@ final class StudioApp {
             statusMid.setText(s);
             statusMid.setForeground(s.contains("could not") || s.contains("choose") ? WARN : OK);
         } else if (model.workspace == StudioModel.Workspace.MATERIALS || model.materialDoc()) {
-            statusMid.setText(model.materialStatus);
-            statusMid.setForeground(model.materialStatus.startsWith("Could not") ? BAD : OK);
+            String ms = model.materialStatus; // the Material panel shows it in full
+            boolean noGame = ms.contains("no game folder");
+            statusMid.setText(ms.startsWith("Could not") ? ms : ms.isEmpty() ? "" : noGame ? "Not in a game yet: choose the game folder" : "In the game");
+            statusMid.setToolTipText(ms.isEmpty() ? null : ms);
+            statusMid.setForeground(ms.startsWith("Could not") ? BAD : noGame ? WARN : OK);
         } else if (model.compile != null && model.generated != null) {
             statusMid.setText(model.compile.ok() ? (settings.detailedStatus ? "compiles: " + model.compile.spirvBytes() + " B SPIR-V, " + model.compile.micros() / 1000 + " ms"
                 : "Compiled  ·  " + Math.max(1, model.compile.spirvBytes() / 1024) + " KB") : "Compile error: " + model.compile.errors().get(0).where());
