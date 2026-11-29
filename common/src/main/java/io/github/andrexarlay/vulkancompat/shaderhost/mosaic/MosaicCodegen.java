@@ -1606,7 +1606,7 @@ public final class MosaicCodegen {
             if (i > 0) sb.append(", ");
             double[] own = n.defaultOf(prm.name()); // a value set on the node (Properties, mosaic set) wins over the signature's
             sb.append(n.inputs().containsKey(prm.name()) ? in(p, n, prm.name())
-                : MosaicEval.literal(own != null && own.length == prm.defaultValue().length ? own : prm.defaultValue(), prm.kind(), sl));
+                : MosaicEval.literal(own != null && (own.length == prm.kind().size() || own.length == 1) ? own : prm.defaultValue(), prm.kind(), sl));
         }
         return sb.append(')').toString();
     }

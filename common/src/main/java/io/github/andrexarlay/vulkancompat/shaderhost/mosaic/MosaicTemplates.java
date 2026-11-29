@@ -21,7 +21,7 @@ public final class MosaicTemplates {
     private static final List<Template> ALL = new ArrayList<>();
 
     /** Three passes: bright -> blur -> final; the classic bloom chain built from Buffer / Read buffer nodes. */
-    static final String BLOOM = "{\"nodes\":[{\"id\":\"c\",\"type\":\"mosaic.sceneColor\"},{\"id\":\"s\",\"type\":\"mosaic.math\",\"mask\":\"subtract\",\"inputs\":{\"a\":\"c\"},\"defaults\":{\"b\":[0.72]}},{\"id\":\"m\",\"type\":\"mosaic.math\",\"mask\":\"maximum\",\"inputs\":{\"a\":\"s\"},\"defaults\":{\"b\":[0]}},{\"id\":\"k\",\"type\":\"mosaic.math\",\"mask\":\"multiply\",\"inputs\":{\"a\":\"m\"},\"defaults\":{\"b\":[3]}},{\"id\":\"p1\",\"type\":\"mosaic.pass\",\"mask\":\"bright\",\"index\":4,\"inputs\":{\"color\":\"k\"}},{\"id\":\"uv\",\"type\":\"mosaic.uv\"},{\"id\":\"o1\",\"type\":\"mosaic.const\",\"value\":[0.012,0]},{\"id\":\"o2\",\"type\":\"mosaic.const\",\"value\":[0,0.02]},{\"id\":\"u1\",\"type\":\"mosaic.add\",\"inputs\":{\"a\":\"uv\",\"b\":\"o1\"}},{\"id\":\"u2\",\"type\":\"mosaic.sub\",\"inputs\":{\"a\":\"uv\",\"b\":\"o1\"}},{\"id\":\"u3\",\"type\":\"mosaic.add\",\"inputs\":{\"a\":\"uv\",\"b\":\"o2\"}},{\"id\":\"u4\",\"type\":\"mosaic.sub\",\"inputs\":{\"a\":\"uv\",\"b\":\"o2\"}},{\"id\":\"r0\",\"type\":\"mosaic.bufferIn\",\"mask\":\"bright\"},{\"id\":\"r1\",\"type\":\"mosaic.bufferIn\",\"mask\":\"bright\",\"inputs\":{\"uv\":\"u1\"}},{\"id\":\"r2\",\"type\":\"mosaic.bufferIn\",\"mask\":\"bright\",\"inputs\":{\"uv\":\"u2\"}},{\"id\":\"r3\",\"type\":\"mosaic.bufferIn\",\"mask\":\"bright\",\"inputs\":{\"uv\":\"u3\"}},{\"id\":\"r4\",\"type\":\"mosaic.bufferIn\",\"mask\":\"bright\",\"inputs\":{\"uv\":\"u4\"}},{\"id\":\"a1\",\"type\":\"mosaic.add\",\"inputs\":{\"a\":\"r1\",\"b\":\"r2\"}},{\"id\":\"a2\",\"type\":\"mosaic.add\",\"inputs\":{\"a\":\"r3\",\"b\":\"r4\"}},{\"id\":\"a3\",\"type\":\"mosaic.add\",\"inputs\":{\"a\":\"a1\",\"b\":\"a2\"}},{\"id\":\"a4\",\"type\":\"mosaic.add\",\"inputs\":{\"a\":\"a3\",\"b\":\"r0\"}},{\"id\":\"avg\",\"type\":\"mosaic.math\",\"mask\":\"multiply\",\"inputs\":{\"a\":\"a4\"},\"defaults\":{\"b\":[0.2]}},{\"id\":\"p2\",\"type\":\"mosaic.pass\",\"mask\":\"blur\",\"index\":2,\"inputs\":{\"color\":\"avg\"}},{\"id\":\"g\",\"type\":\"mosaic.bufferIn\",\"mask\":\"blur\"},{\"id\":\"sum\",\"type\":\"mosaic.add\",\"inputs\":{\"a\":\"c\",\"b\":\"g\"}},{\"id\":\"out\",\"type\":\"mosaic.output\",\"inputs\":{\"color\":\"sum\"}}]}";
+    static final String BLOOM = "{\"nodes\":[{\"id\":\"c\",\"type\":\"mosaic.sceneColor\"},{\"id\":\"s\",\"type\":\"mosaic.math\",\"mask\":\"subtract\",\"inputs\":{\"a\":\"c\"},\"defaults\":{\"b\":[0.86]}},{\"id\":\"m\",\"type\":\"mosaic.math\",\"mask\":\"maximum\",\"inputs\":{\"a\":\"s\"},\"defaults\":{\"b\":[0]}},{\"id\":\"k\",\"type\":\"mosaic.math\",\"mask\":\"multiply\",\"inputs\":{\"a\":\"m\"},\"defaults\":{\"b\":[1.6]}},{\"id\":\"p1\",\"type\":\"mosaic.pass\",\"mask\":\"bright\",\"index\":4,\"inputs\":{\"color\":\"k\"}},{\"id\":\"uv\",\"type\":\"mosaic.uv\"},{\"id\":\"o1\",\"type\":\"mosaic.const\",\"value\":[0.012,0]},{\"id\":\"o2\",\"type\":\"mosaic.const\",\"value\":[0,0.02]},{\"id\":\"u1\",\"type\":\"mosaic.add\",\"inputs\":{\"a\":\"uv\",\"b\":\"o1\"}},{\"id\":\"u2\",\"type\":\"mosaic.sub\",\"inputs\":{\"a\":\"uv\",\"b\":\"o1\"}},{\"id\":\"u3\",\"type\":\"mosaic.add\",\"inputs\":{\"a\":\"uv\",\"b\":\"o2\"}},{\"id\":\"u4\",\"type\":\"mosaic.sub\",\"inputs\":{\"a\":\"uv\",\"b\":\"o2\"}},{\"id\":\"r0\",\"type\":\"mosaic.bufferIn\",\"mask\":\"bright\"},{\"id\":\"r1\",\"type\":\"mosaic.bufferIn\",\"mask\":\"bright\",\"inputs\":{\"uv\":\"u1\"}},{\"id\":\"r2\",\"type\":\"mosaic.bufferIn\",\"mask\":\"bright\",\"inputs\":{\"uv\":\"u2\"}},{\"id\":\"r3\",\"type\":\"mosaic.bufferIn\",\"mask\":\"bright\",\"inputs\":{\"uv\":\"u3\"}},{\"id\":\"r4\",\"type\":\"mosaic.bufferIn\",\"mask\":\"bright\",\"inputs\":{\"uv\":\"u4\"}},{\"id\":\"a1\",\"type\":\"mosaic.add\",\"inputs\":{\"a\":\"r1\",\"b\":\"r2\"}},{\"id\":\"a2\",\"type\":\"mosaic.add\",\"inputs\":{\"a\":\"r3\",\"b\":\"r4\"}},{\"id\":\"a3\",\"type\":\"mosaic.add\",\"inputs\":{\"a\":\"a1\",\"b\":\"a2\"}},{\"id\":\"a4\",\"type\":\"mosaic.add\",\"inputs\":{\"a\":\"a3\",\"b\":\"r0\"}},{\"id\":\"avg\",\"type\":\"mosaic.math\",\"mask\":\"multiply\",\"inputs\":{\"a\":\"a4\"},\"defaults\":{\"b\":[0.2]}},{\"id\":\"p2\",\"type\":\"mosaic.pass\",\"mask\":\"blur\",\"index\":2,\"inputs\":{\"color\":\"avg\"}},{\"id\":\"g\",\"type\":\"mosaic.bufferIn\",\"mask\":\"blur\"},{\"id\":\"sum\",\"type\":\"mosaic.add\",\"inputs\":{\"a\":\"c\",\"b\":\"g\"}},{\"id\":\"out\",\"type\":\"mosaic.output\",\"inputs\":{\"color\":\"sum\"}}]}";
 
     /**
      * Bloom as a mip chain (the way large shader packs build it): bright parts at 1/2, two Kawase steps down to 1/4 and
@@ -59,12 +59,14 @@ public final class MosaicTemplates {
             + " and give it your look (tint, brightness, contrast) or wire your own shader into its look input.",
             zigzag(chain("partSky", "partWater", "partLava", "partLeaves", "partPlants", "partLights", "partBlocks", "partNotBlocks"))));
         ALL.add(new Template("Cinematic", "Post effects", "Color grade, vignette and film grain.",
-            chain("colorGrade", "vignette", "filmGrain")));
+            tune(chain("colorGrade", "vignette", "filmGrain"), "colorGrade",
+                "contrast", 1.12, "saturation", 0.9, "tint", new double[] {1.03, 1.0, 0.95}, "lift", new double[] {0.0, 0.015, 0.03})));
         ALL.add(new Template("Retro screen", "Post effects", "Posterized colors, scanlines and a lens split.",
             chain("chromaticAberration", "posterize", "scanlines")));
         ALL.add(new Template("Comic", "Post effects", "Black outlines and flat color bands.",
             chain("posterize", "depthOutline")));
-        ALL.add(new Template("Dreamy glow", "Post effects", "Soft bloom with a warm grade.", chain("glow", "colorGrade")));
+        ALL.add(new Template("Dreamy glow", "Post effects", "Soft bloom with a warm grade.", tune(tune(chain("glow", "colorGrade"),
+            "glow", "threshold", 0.75, "intensity", 0.5), "colorGrade", "tint", new double[] {1.06, 1.0, 0.9}, "contrast", 0.94, "saturation", 1.05)));
         ALL.add(new Template("Bloom (multi-pass)", "Passes", "Bright parts at 1/4 size, blurred at 1/2 in its own pass, added back:"
             + " Buffer and Read buffer nodes.", BLOOM));
         ALL.add(new Template("Temporal smoothing", "Passes", "The previous frame, reprojected to where each surface was,"
@@ -75,14 +77,17 @@ public final class MosaicTemplates {
             + " top and a full underwater look.", chain("waterColor", "caustics", "waterSparkle", "underwater")));
         ALL.add(new Template("Caves and torches", "World", "Dark caves, warm torch light, glowing leaves.",
             chain("caveDarkness", "torchWarmth", "leafGlow")));
-        ALL.add(new Template("Hot nether", "World", "Lava heat haze and a red grade.", chain("lavaHeat", "colorGrade")));
-        ALL.add(new Template("Winter", "World", "Snow sparkle and cold fog.", chain("snowSparkle", "depthFog")));
+        ALL.add(new Template("Hot nether", "World", "Lava heat haze and a red grade.", tune(chain("lavaHeat", "colorGrade"),
+            "colorGrade", "tint", new double[] {1.16, 0.9, 0.76}, "saturation", 1.1, "contrast", 1.08)));
+        ALL.add(new Template("Winter", "World", "Snow sparkle and cold fog.", tune(chain("snowSparkle", "depthFog"),
+            "depthFog", "fogColor", new double[] {0.8, 0.87, 0.96}, "start", 8, "end", 110)));
         ALL.add(new Template("Voxel fog and clouds", "World", "Fog that lives in the world's blocks, lit by the sun with shafts"
-            + " through gaps and by torches in their colour, under clouds built of 3D boxes like the game's.", chain("voxelFog", "voxelClouds")));
+            + " through gaps and by torches in their colour, under clouds built of 3D boxes like the game's.", tune(chain("voxelFog", "voxelClouds"), "voxelFog", "density", 0.02)));
         ALL.add(new Template("Ray-traced sky shadow", "Ray tracing", "One ray per pixel toward the sky darkens"
             + " covered areas.", chain("skyShadow")));
         ALL.add(new Template("Sun shadows (no RT)", "Rendering", "Sun and moon shadows traced through the world volume over"
-            + " the game's own image, with a grade: shadows on any GPU.", chain("voxelSunShadow", "colorGrade")));
+            + " the game's own image, with a grade: shadows on any GPU.", tune(chain("voxelSunShadow", "colorGrade"),
+            "colorGrade", "exposure", 0.1, "saturation", 1.1, "contrast", 1.05, "tint", new double[] {1.05, 1.0, 0.93})));
         ALL.add(new Template("Shader pack look (no RT)", "Rendering", "Sun shadows through the world volume, ambient"
             + " occlusion, light shafts, distance fog, a grade and a vignette over the game's image: the classic shader pack"
             + " look on any GPU. Add the Bloom chain for glow.", tune(chain("voxelSunShadow", "ssao", "godRays", "depthFog", "colorGrade", "vignette"),

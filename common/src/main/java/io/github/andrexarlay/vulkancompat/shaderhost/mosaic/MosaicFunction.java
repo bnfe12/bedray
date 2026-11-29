@@ -96,6 +96,12 @@ public record MosaicFunction(String name, String label, String category, String 
                 if (!pm.matches()) throw new IllegalArgumentException("parameter '" + part.trim() + "' must be: <type> <name> [= value]");
                 Kind k = kindNamed(pm.group(1), "parameter " + pm.group(2));
                 double[] def = pm.group(3) == null ? null : parseDefault(pm.group(3), pm.group(2));
+                // a vector written with one number (= 1, = float3(0.0)) is that number in every component: Properties edits each
+                if (def != null && def.length == 1 && k.size() > 1) {
+                    double v = def[0];
+                    def = new double[k.size()];
+                    java.util.Arrays.fill(def, v);
+                }
                 params.add(new Param(pm.group(2), k, def));
             }
         }
