@@ -27,9 +27,9 @@ import java.nio.LongBuffer;
  * the same {@code vkQueueSubmit2} (decompiled {@code VulkanCommandEncoder.execute}). One submit per frame
  * ({@code Minecraft.renderFrame}: gameRenderer.render -> blitFromTexture -> submit -> present).
  *
- * <p>Results are read without waiting and without Java allocations: a ring of {@link #RING} frame slots; the slot about to
- * be reused belongs to the frame {@link #RING} frames back, which is complete (the engine waits for submit n-2 in
- * {@code VulkanCommandEncoder.submit}). The raw {@code VkQueryPool} is read with {@code vkGetQueryPoolResults} into a
+ * <p>Each of the {@link #RING} frame slots owns a query pool. The slot about to be reused belongs to the frame
+ * {@link #RING} frames back, which is complete (the engine waits for submit n-2 in {@code VulkanCommandEncoder.submit}).
+ * Its raw {@code VkQueryPool} is read with {@code vkGetQueryPoolResults} without waiting into a
  * preallocated buffer (handle through {@link VulkanQueryPoolAccessor}, {@code protected long vkQueryPool()} of
  * {@code VulkanQueryPool}, javap). Averages are published every {@link #WINDOW_NS} ns.
  */
@@ -90,8 +90,8 @@ public final class PerfMonitor {
     private static final Segment[] SEG_VALUES = Segment.values();
 
     // ---- GPU state ----
-    private static GpuQueryPool pool;
-    private static long vkPool;
+    private static final GpuQueryPool[] pools = new GpuQueryPool[RING];
+    private static final long[] vkPools = new long[RING];
     private static VkDevice vkDevice;
     private static float timestampPeriodNs;
     private static LongBuffer results;
@@ -160,10 +160,10 @@ public final class PerfMonitor {
         int i = m.ordinal();
         cpuNs[i] = System.nanoTime();
         cpuWritten[i] = true;
-        if (pool != null) {
+        if (vkDevice != null) {
             int q = slot * MARKS + i;
             CommandEncoder enc = RenderSystem.getDevice().createCommandEncoder();
-            enc.writeTimestamp(pool, q);
+            enc.writeTimestamp(pools[slot], i);
             written[q] = true;
         }
     }
@@ -181,9 +181,9 @@ public final class PerfMonitor {
         int s = (int) (frameIndex % RING);
         harvest(s);
         harvestedFrame = frameIndex;
-        int q = s * MARKS + Mark.CMD_START.ordinal();
-        RenderSystem.getDevice().createCommandEncoder().writeTimestamp(pool, q);
-        written[q] = true;
+        int mark = Mark.CMD_START.ordinal();
+        RenderSystem.getDevice().createCommandEncoder().writeTimestamp(pools[s], mark);
+        written[s * MARKS + mark] = true;
     }
 
     private static long harvestedFrame = -1L;
@@ -253,10 +253,8 @@ public final class PerfMonitor {
 
     /** Queues destruction while the owning device's command encoder is still alive. */
     public static void onDeviceClose(VkDevice device) {
-        if (pool == null || vkDevice != device) return;
-        pool.close();
-        pool = null;
-        vkPool = VK10.VK_NULL_HANDLE;
+        if (vkDevice == null || vkDevice != device) return;
+        releasePools();
         vkDevice = null;
         MemoryUtil.memFree(results);
         results = null;
@@ -268,7 +266,7 @@ public final class PerfMonitor {
     }
 
     private static boolean ensurePool() {
-        if (pool != null) {
+        if (vkDevice != null) {
             return true;
         }
         if (gpuUnavailableReason != null) {
@@ -282,22 +280,34 @@ public final class PerfMonitor {
         if (device == null || vk == null) {
             return false; // device not created yet: try again next frame
         }
-        GpuQueryPool created = device.createTimestampQueryPool(RING * MARKS);
-        if (!(created instanceof VulkanQueryPoolAccessor acc)) {
-            created.close();
-            return failGpu("timestamp pool is " + created.getClass().getName() + ", not VulkanQueryPool (accessor mixin missing)");
-        }
         timestampPeriodNs = device.getDeviceInfo().timestampPeriod();
         if (!(timestampPeriodNs > 0.0f)) {
-            created.close();
             return failGpu("device reports timestampPeriod=" + timestampPeriodNs);
         }
-        pool = created;
-        vkPool = acc.vkb$vkQueryPool();
-        vkDevice = vk.vkDevice();
-        results = MemoryUtil.memAllocLong(MARKS * 2);
+        try {
+            for (int i = 0; i < RING; i++) {
+                GpuQueryPool created = device.createTimestampQueryPool(MARKS);
+                pools[i] = created;
+                if (!(created instanceof VulkanQueryPoolAccessor acc)) {
+                    return failGpu("timestamp pool is " + created.getClass().getName() + ", not VulkanQueryPool (accessor mixin missing)");
+                }
+                vkPools[i] = acc.vkb$vkQueryPool();
+            }
+            results = MemoryUtil.memAllocLong(MARKS * 2);
+            vkDevice = vk.vkDevice();
+        } finally {
+            if (vkDevice == null) releasePools();
+        }
         LOGGER.info("[VKB-PERF] gpu_timestamps=on queries={} ring={} timestamp_period_ns={}", RING * MARKS, RING, timestampPeriodNs);
         return true;
+    }
+
+    private static void releasePools() {
+        for (int i = 0; i < RING; i++) {
+            if (pools[i] != null) pools[i].close();
+            pools[i] = null;
+            vkPools[i] = VK10.VK_NULL_HANDLE;
+        }
     }
 
     private static boolean failGpu(String reason) {
@@ -321,7 +331,7 @@ public final class PerfMonitor {
         }
         results.clear();
         // VK_QUERY_RESULT_64_BIT | VK_QUERY_RESULT_WITH_AVAILABILITY_BIT, no WAIT: VK_NOT_READY just means "not all available".
-        int r = VK10.vkGetQueryPoolResults(vkDevice, vkPool, base, MARKS, results, 16L,
+        int r = VK10.vkGetQueryPoolResults(vkDevice, vkPools[s], 0, MARKS, results, 16L,
             VK10.VK_QUERY_RESULT_64_BIT | VK10.VK_QUERY_RESULT_WITH_AVAILABILITY_BIT);
         if (r != VK10.VK_SUCCESS && r != VK10.VK_NOT_READY) {
             String checkpoints = io.github.andrexarlay.vulkancompat.rt.world.RtComputeCheckpoints.readback(
