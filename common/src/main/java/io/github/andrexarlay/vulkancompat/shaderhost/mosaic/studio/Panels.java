@@ -564,7 +564,11 @@ final class Panels {
             if (after == null) {
                 g.setColor(MUTED);
                 g.setFont(UI);
-                String[] paragraphs = {"No frame from the game yet.",
+                String[] paragraphs = model.rendererDoc() ? new String[] {"No frame from the game yet.",
+                    "1. Choose the game folder (Library or Settings): Studio sends this renderer graph to Bedray there on every change.",
+                    "2. Play (File > Play) with Bedray: the game applies the graph live and sends its frames here.",
+                    "Game: " + (model.rendererGameStatus.isEmpty() ? model.gameStatus : model.rendererGameStatus)}
+                    : new String[] {"No frame from the game yet.",
                     "1. Save this graph into a folder shader pack: <minecraft>/shaderpacks/<name>/shaders/bedray/mosaic.json",
                     "2. Play (File > Play) and choose this pack, or start Minecraft with -Dbedray.customrt=<name>",
                     "3. The game sends the real render here a few times per second, before and after your shader.",
