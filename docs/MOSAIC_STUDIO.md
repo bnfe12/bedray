@@ -275,6 +275,12 @@ fast variant uses sky ambient instead. Every node is an ordinary node: open its 
 See [MOSAIC_RENDER_HOOKS.md](MOSAIC_RENDER_HOOKS.md) for the path tracer stages and the agent loop (`mosaic hook`,
 `mosaic render`, `mosaic pack apply`).
 
+Judging a look from the command line: `mosaic render <graph> <out.png> --node <id>` shows one node's output (one-pass
+graphs), `--stats` prints brightness, saturation, contrast and clipping; `mosaic compare <a.json|vanilla> <b.json|vanilla>
+<out.png> [--mode side|split|diff]` renders both from the same camera with their difference and the numbers;
+`mosaic sweep <graph> <node> <input> "0.8;1;1.3" <out.png>` renders one picture per value in a grid;
+`mosaic stats <graph> [--against other.json|vanilla]` measures a look against the game's own picture.
+
 
 An AI agent (or you, in a terminal) can do everything through the `mosaic` command: list node types, read a graph,
 add / connect / set / mute / delete nodes, arrange, compile with errors on nodes, bake materials and change the

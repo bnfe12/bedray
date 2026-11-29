@@ -123,6 +123,13 @@ public final class AgentCli {
         Rendering and Bedray hooks (for people and agents)
           mosaic render <graph.json> <out.png> [--time ticks] [--pitch deg] [--yaw deg] [--pos x,y,z] [--size WxH] [--frames N] [--world file|save folder|save name] [--profile]
                                                      the graph over the preview world, headless, to a PNG
+                 --node <id>: that node's output instead of the final image (one-pass graphs); --stats: brightness, saturation...
+          mosaic compare <a.json|vanilla> <b.json|vanilla> <out.png> [--mode side|split|diff] [render options]
+                                                     both from the same camera: side by side with the difference, and the numbers
+          mosaic sweep <graph.json> <node> <input> "v1;v2;..." <out.png> [--cols N] [render options]
+                                                     one render per value of one input (vectors: 1,0.9,0.8), in a grid
+          mosaic stats <graph.json> [--against other.json|vanilla] [render options]
+                                                     brightness, saturation, contrast, clipping and warmth against the game's look
           mosaic hook <function|user.stage> --slang <body.slang>   a Bedray function / your stage from Slang text
           mosaic hook <function|user.stage> --reset                back to Bedray's own
                  stages: user.material, user.light, user.skyLight, user.medium (path tracer), user.sky, user.hdr, user.post
@@ -171,6 +178,21 @@ public final class AgentCli {
                 need(Need.COMPILE);
                 if (a.size() < 3) return usage();
                 return render(Path.of(a.get(1)), Path.of(a.get(2)), a);
+            }
+            case "compare" -> {
+                need(Need.COMPILE);
+                if (a.size() < 4) return usage();
+                return compare(a);
+            }
+            case "sweep" -> {
+                need(Need.COMPILE);
+                if (a.size() < 6) return usage();
+                return sweep(a);
+            }
+            case "stats" -> {
+                need(Need.COMPILE);
+                if (a.size() < 2) return usage();
+                return stats(a);
             }
             case "hook" -> {
                 List<String> p = new ArrayList<>(a);
@@ -922,14 +944,62 @@ public final class AgentCli {
      * Accumulate and TAA to settle). Uses the studio's GPU preview: same passes, voxel rays instead of hardware ones.
      */
     private int render(Path graphFile, Path png, List<String> a) throws Exception {
-        MosaicGraph g = MosaicGraph.parse(Files.readString(graphFile, StandardCharsets.UTF_8));
-        String size = opt(a, "--size", settings.previewWidth + "x" + settings.previewHeight);
+        String json = Files.readString(graphFile, StandardCharsets.UTF_8);
+        MosaicGraph g = MosaicGraph.parse(json);
+        String nodeId = opt(a, "--node", null);
+        if (nodeId != null && g.multiPass()) throw new IllegalArgumentException("--node works on one-pass graphs (this one has Buffer passes)");
         int frames = Integer.parseInt(opt(a, "--frames", "24"));
+        var plan = g.multiPass() ? io.github.andrexarlay.vulkancompat.shaderhost.mosaic.MosaicPasses.plan(g) : null;
+        List<GpuPreview.PassRun> runs = runsOf(json, nodeId);
+        PreviewWorld.View view = viewOf(graphFile, g, a);
+        try (GpuPreview gpu = gpuFor(a)) {
+            double[][] sumOut = new double[1][];
+            int[] counted = new int[1];
+            long t0 = System.nanoTime();
+            java.awt.image.BufferedImage img = shoot(gpu, runs, view, frames, sumOut, counted);
+            long ms = (System.nanoTime() - t0) / 1_000_000 / Math.max(1, frames);
+            double[] sum = sumOut[0];
+            if (a.contains("--profile")) {
+                if (sum == null) out.println("profile: this GPU queue writes no timestamps");
+                else {
+                    double total = 0;
+                    for (double v : sum) total += v / counted[0];
+                    out.println(String.format(Locale.ROOT, "GPU time per frame %.2f ms (average of %d frames)", total, counted[0]));
+                    out.println(String.format(Locale.ROOT, "  %-34s %7.2f ms", "world G-buffer", sum[0] / counted[0]));
+                    for (int i = 1; i < sum.length; i++) {
+                        String name = plan == null ? "final image" : plan.all().get(i - 1).name() == null ? "final image"
+                            : "Buffer " + plan.all().get(i - 1).name() + " 1/" + plan.all().get(i - 1).scale();
+                        out.println(String.format(Locale.ROOT, "  %-34s %7.2f ms", name, sum[i] / counted[0]));
+                    }
+                }
+            }
+            write(png, img);
+            out.println("rendered " + png + (nodeId == null ? "" : " (output of node " + nodeId + ")") + "  " + gpu.worldWidth + "x"
+                + gpu.worldHeight + ", " + runs.size() + " passes, " + frames + " frames, " + ms + " ms/frame on " + gpu.deviceName + ", "
+                + PreviewWorld.originOf(view.world())
+                + (PreviewWorld.blocksOf(view.world()) != null ? " (" + PreviewWorld.blocksOf(view.world()).names().size() + " kinds of blocks)" : ""));
+            if (a.contains("--stats")) out.println(ImageStats.of(img).line());
+        }
+        return 0;
+    }
+
+    // ------------------------------------------------------------------ render helpers (render, compare, sweep, stats)
+
+    /** The compiled passes of a graph (the output of one node with {@code nodeId}, one-pass graphs only). */
+    private static List<GpuPreview.PassRun> runsOf(String json, String nodeId) {
+        MosaicGraph g = MosaicGraph.parse(json);
         List<GpuPreview.PassRun> runs = new ArrayList<>();
+        if (nodeId != null) {
+            if (g.nodes().stream().noneMatch(n -> n.id().equals(nodeId))) throw new IllegalArgumentException("no node " + nodeId);
+            MosaicShaderCheck.Result r = MosaicShaderCheck.compile(MosaicCodegen.generate(g, new MosaicCodegen.Options(nodeId, false, true, true), false));
+            if (!r.ok()) throw new IllegalArgumentException("node " + nodeId + " does not compile: " + r.errors());
+            runs.add(new GpuPreview.PassRun(r.spirv(), 1, -1));
+            return runs;
+        }
         var plan = g.multiPass() ? io.github.andrexarlay.vulkancompat.shaderhost.mosaic.MosaicPasses.plan(g) : null;
         List<String> jsons = new ArrayList<>();
         if (plan != null) for (var p : plan.all()) jsons.add(p.json());
-        else jsons.add(Files.readString(graphFile, StandardCharsets.UTF_8));
+        else jsons.add(json);
         for (int i = 0; i < jsons.size(); i++) {
             MosaicShaderCheck.Result r = MosaicShaderCheck.compile(MosaicCodegen.generate(MosaicGraph.parse(jsons.get(i)), MosaicCodegen.Options.PREVIEW, false));
             if (!r.ok()) throw new IllegalArgumentException("pass " + i + " does not compile: " + r.errors());
@@ -939,6 +1009,11 @@ public final class AgentCli {
                 runs.add(new GpuPreview.PassRun(r.spirv(), p.scale(), p.name() == null ? -1 : plan.bindings().get(p.name()), plan.after().contains(p)));
             }
         }
+        return runs;
+    }
+
+    /** The preview world and camera of the render options (--world, --time, --pitch, --yaw, --pos) with the graph's settings. */
+    private PreviewWorld.View viewOf(Path graphFile, MosaicGraph g, List<String> a) throws Exception {
         StudioUi.settings = settings;
         String worldFile = opt(a, "--world", null);
         if (worldFile != null && !Files.exists(Path.of(worldFile)) && gameDirOf(graphFile) != null
@@ -962,44 +1037,234 @@ public final class AgentCli {
         if (time != null) view = view.at((float) (Math.floorMod(Integer.parseInt(time) - 6000, 24000) / 24000.0));
         if (pitch != null) view = view.look(0f, Float.parseFloat(pitch) - view.pitch());
         if (yaw != null) view = view.look(Float.parseFloat(yaw) - view.yaw(), 0f);
-        view = view.with(g.settings(), settings.previewLook);
-        String[] wh = size.toLowerCase(Locale.ROOT).split("x");
-        try (GpuPreview gpu = GpuPreview.create()) {
-            gpu.worldWidth = Integer.parseInt(wh[0].trim());
-            gpu.worldHeight = Integer.parseInt(wh[1].trim());
-            java.awt.image.BufferedImage img = null;
-            long t0 = System.nanoTime();
-            double[] sum = null;
-            int counted = 0;
-            for (int f = 0; f < Math.max(1, frames); f++) {
-                img = gpu.runChain(runs, null, f / 30f, f, null, view);
-                double[] tm = gpu.lastTimings;
-                if (f >= 2 && tm != null) { // the first frames build pipelines and fill buffers
-                    if (sum == null) sum = new double[tm.length];
-                    for (int i = 0; i < tm.length && i < sum.length; i++) sum[i] += tm[i];
-                    counted++;
-                }
+        return view.with(g.settings(), settings.previewLook);
+    }
+
+    private GpuPreview gpuFor(List<String> a) throws Exception {
+        String[] wh = opt(a, "--size", settings.previewWidth + "x" + settings.previewHeight).toLowerCase(Locale.ROOT).split("x");
+        GpuPreview gpu = GpuPreview.create();
+        gpu.worldWidth = Integer.parseInt(wh[0].trim());
+        gpu.worldHeight = Integer.parseInt(wh[1].trim());
+        return gpu;
+    }
+
+    /** Runs the passes for some frames (temporal effects settle) and returns the last image; GPU times summed after frame 2. */
+    private static java.awt.image.BufferedImage shoot(GpuPreview gpu, List<GpuPreview.PassRun> runs, PreviewWorld.View view, int frames,
+                                                      double[][] sumOut, int[] counted) {
+        java.awt.image.BufferedImage img = null;
+        for (int f = 0; f < Math.max(1, frames); f++) {
+            img = gpu.runChain(runs, null, f / 30f, f, null, view);
+            double[] tm = gpu.lastTimings;
+            if (sumOut != null && f >= 2 && tm != null) { // the first frames build pipelines and fill buffers
+                if (sumOut[0] == null) sumOut[0] = new double[tm.length];
+                for (int i = 0; i < tm.length && i < sumOut[0].length; i++) sumOut[0][i] += tm[i];
+                counted[0]++;
             }
-            long ms = (System.nanoTime() - t0) / 1_000_000 / Math.max(1, frames);
-            if (a.contains("--profile")) {
-                if (sum == null) out.println("profile: this GPU queue writes no timestamps");
-                else {
-                    double total = 0;
-                    for (double v : sum) total += v / counted;
-                    out.println(String.format(Locale.ROOT, "GPU time per frame %.2f ms (average of %d frames)", total, counted));
-                    out.println(String.format(Locale.ROOT, "  %-34s %7.2f ms", "world G-buffer", sum[0] / counted));
-                    for (int i = 1; i < sum.length; i++) {
-                        String name = plan == null ? "final image" : plan.all().get(i - 1).name() == null ? "final image"
-                            : "Buffer " + plan.all().get(i - 1).name() + " 1/" + plan.all().get(i - 1).scale();
-                        out.println(String.format(Locale.ROOT, "  %-34s %7.2f ms", name, sum[i] / counted));
-                    }
-                }
+        }
+        return img;
+    }
+
+    private static void write(Path png, java.awt.image.BufferedImage img) throws Exception {
+        if (png.toAbsolutePath().getParent() != null) Files.createDirectories(png.toAbsolutePath().getParent());
+        ImageIO.write(img, "png", png.toFile());
+    }
+
+    /** A graph file's text, or the pass-through graph for "vanilla" (the world as the game draws it). */
+    private static String graphText(String arg) throws Exception {
+        if (arg.equalsIgnoreCase("vanilla")) return MosaicTemplates.all().stream().filter(t -> t.name().equals("Pass-through")).findFirst().orElseThrow().json();
+        return Files.readString(Path.of(arg), StandardCharsets.UTF_8);
+    }
+
+    private static Path fileOf(String arg) { return arg.equalsIgnoreCase("vanilla") ? Path.of("vanilla.json") : Path.of(arg); }
+
+    /** Brightness, saturation, contrast and clipping of an image: numbers to judge a look by, not only the eye. */
+    record ImageStats(double luma, double saturation, double contrast, double black, double white, double r, double g, double b) {
+        static ImageStats of(java.awt.image.BufferedImage img) {
+            int w = img.getWidth(), h = img.getHeight();
+            double sl = 0, sl2 = 0, ss = 0, sr = 0, sg = 0, sb = 0, bl = 0, wt = 0;
+            int n = 0;
+            for (int y = 0; y < h; y++) for (int x = 0; x < w; x++) {
+                int c = img.getRGB(x, y);
+                double r = ((c >> 16) & 255) / 255.0, g = ((c >> 8) & 255) / 255.0, b = (c & 255) / 255.0;
+                double l = 0.2126 * r + 0.7152 * g + 0.0722 * b, mx = Math.max(r, Math.max(g, b)), mn = Math.min(r, Math.min(g, b));
+                sl += l;
+                sl2 += l * l;
+                ss += mx <= 0 ? 0 : (mx - mn) / mx;
+                sr += r;
+                sg += g;
+                sb += b;
+                if (l < 0.02) bl++;
+                if (l > 0.98) wt++;
+                n++;
             }
-            if (png.getParent() != null) Files.createDirectories(png.getParent());
-            ImageIO.write(img, "png", png.toFile());
-            out.println("rendered " + png + "  " + gpu.worldWidth + "x" + gpu.worldHeight + ", " + runs.size() + " passes, " + frames
-                + " frames, " + ms + " ms/frame on " + gpu.deviceName + ", " + PreviewWorld.originOf(snap)
-            + (PreviewWorld.blocksOf(snap) != null ? " (" + PreviewWorld.blocksOf(snap).names().size() + " kinds of blocks)" : ""));
+            double m = sl / n;
+            return new ImageStats(m, ss / n, Math.sqrt(Math.max(0, sl2 / n - m * m)), bl / n, wt / n, sr / n, sg / n, sb / n);
+        }
+
+        String line() {
+            return String.format(Locale.ROOT, "brightness %.3f  saturation %.3f  contrast %.3f  black %.1f%%  white %.1f%%  rgb %.3f %.3f %.3f",
+                luma, saturation, contrast, black * 100, white * 100, r, g, b);
+        }
+
+        String against(ImageStats ref) {
+            return String.format(Locale.ROOT, "brightness %+.1f%%  saturation %+.1f%%  contrast %+.1f%%  warmth (r-b) %+.3f",
+                pct(luma, ref.luma), pct(saturation, ref.saturation), pct(contrast, ref.contrast), (r - b) - (ref.r - ref.b));
+        }
+
+        private static double pct(double v, double ref) { return ref <= 1e-6 ? 0 : (v / ref - 1) * 100; }
+    }
+
+    /** Mean absolute difference (0..1) and the share of pixels that changed by more than 2/255. */
+    private static double[] difference(java.awt.image.BufferedImage a, java.awt.image.BufferedImage b) {
+        double sum = 0;
+        int changed = 0, n = 0;
+        for (int y = 0; y < Math.min(a.getHeight(), b.getHeight()); y++)
+            for (int x = 0; x < Math.min(a.getWidth(), b.getWidth()); x++) {
+                int p = a.getRGB(x, y), q = b.getRGB(x, y);
+                int dr = Math.abs(((p >> 16) & 255) - ((q >> 16) & 255)), dg = Math.abs(((p >> 8) & 255) - ((q >> 8) & 255)), db = Math.abs((p & 255) - (q & 255));
+                sum += (dr + dg + db) / (3 * 255.0);
+                if (Math.max(dr, Math.max(dg, db)) > 2) changed++;
+                n++;
+            }
+        return new double[] {sum / Math.max(1, n), changed / (double) Math.max(1, n)};
+    }
+
+    private static java.awt.image.BufferedImage diffImage(java.awt.image.BufferedImage a, java.awt.image.BufferedImage b) {
+        int w = Math.min(a.getWidth(), b.getWidth()), h = Math.min(a.getHeight(), b.getHeight());
+        java.awt.image.BufferedImage d = new java.awt.image.BufferedImage(w, h, java.awt.image.BufferedImage.TYPE_INT_RGB);
+        for (int y = 0; y < h; y++) for (int x = 0; x < w; x++) {
+            int p = a.getRGB(x, y), q = b.getRGB(x, y);
+            int dr = Math.min(255, Math.abs(((p >> 16) & 255) - ((q >> 16) & 255)) * 4);
+            int dg = Math.min(255, Math.abs(((p >> 8) & 255) - ((q >> 8) & 255)) * 4);
+            int db = Math.min(255, Math.abs((p & 255) - (q & 255)) * 4);
+            d.setRGB(x, y, (dr << 16) | (dg << 8) | db);
+        }
+        return d;
+    }
+
+    /** Pictures in a grid with a caption over each. */
+    private static java.awt.image.BufferedImage sheet(List<java.awt.image.BufferedImage> imgs, List<String> captions, int cols) {
+        int w = imgs.get(0).getWidth(), h = imgs.get(0).getHeight(), head = 22, rows = (imgs.size() + cols - 1) / cols;
+        java.awt.image.BufferedImage o = new java.awt.image.BufferedImage(w * cols, (h + head) * rows, java.awt.image.BufferedImage.TYPE_INT_RGB);
+        java.awt.Graphics2D g = o.createGraphics();
+        g.setRenderingHint(java.awt.RenderingHints.KEY_TEXT_ANTIALIASING, java.awt.RenderingHints.VALUE_TEXT_ANTIALIAS_ON);
+        g.setColor(new java.awt.Color(0x15181E));
+        g.fillRect(0, 0, o.getWidth(), o.getHeight());
+        g.setFont(new java.awt.Font(java.awt.Font.SANS_SERIF, java.awt.Font.BOLD, 13));
+        for (int i = 0; i < imgs.size(); i++) {
+            int x = (i % cols) * w, y = (i / cols) * (h + head);
+            g.drawImage(imgs.get(i), x, y + head, null);
+            g.setColor(java.awt.Color.WHITE);
+            g.drawString(captions.get(i), x + 6, y + 16);
+        }
+        g.dispose();
+        return o;
+    }
+
+    /** mosaic compare a.json b.json out.png: both rendered from the same camera, side by side with their difference. */
+    private int compare(List<String> a) throws Exception {
+        String ja = graphText(a.get(1)), jb = graphText(a.get(2));
+        Path png = Path.of(a.get(3));
+        int frames = Integer.parseInt(opt(a, "--frames", "24"));
+        MosaicGraph ga = MosaicGraph.parse(ja);
+        PreviewWorld.View view = viewOf(fileOf(a.get(1)), ga, a);
+        PreviewWorld.View viewB = view.with(MosaicGraph.parse(jb).settings(), settings.previewLook);
+        try (GpuPreview gpu = gpuFor(a)) {
+            var ia = shoot(gpu, runsOf(ja, opt(a, "--node", null)), view, frames, null, null);
+            var ib = shoot(gpu, runsOf(jb, null), viewB, frames, null, null);
+            String mode = opt(a, "--mode", "side");
+            java.awt.image.BufferedImage outImg;
+            String na = Path.of(a.get(1)).getFileName().toString(), nb = Path.of(a.get(2)).getFileName().toString();
+            if (mode.equals("split")) {
+                outImg = new java.awt.image.BufferedImage(ia.getWidth(), ia.getHeight(), java.awt.image.BufferedImage.TYPE_INT_RGB);
+                java.awt.Graphics2D g = outImg.createGraphics();
+                g.drawImage(ib, 0, 0, null);
+                g.setClip(0, 0, ia.getWidth() / 2, ia.getHeight());
+                g.drawImage(ia, 0, 0, null);
+                g.setClip(null);
+                g.setColor(java.awt.Color.WHITE);
+                g.fillRect(ia.getWidth() / 2 - 1, 0, 2, ia.getHeight());
+                g.setFont(new java.awt.Font(java.awt.Font.SANS_SERIF, java.awt.Font.BOLD, 13));
+                g.drawString(na, 8, 18);
+                g.drawString(nb, ia.getWidth() / 2 + 8, 18);
+                g.dispose();
+            } else if (mode.equals("diff")) outImg = sheet(List.of(diffImage(ia, ib)), List.of("difference x4: " + na + " vs " + nb), 1);
+            else outImg = sheet(List.of(ia, ib, diffImage(ia, ib)), List.of(na, nb, "difference x4"), 3);
+            write(png, outImg);
+            double[] d = difference(ia, ib);
+            ImageStats sa = ImageStats.of(ia), sb = ImageStats.of(ib);
+            out.println("compared into " + png + "  (" + mode + ")");
+            out.println(String.format(Locale.ROOT, "difference: mean %.4f, %.1f%% of pixels changed", d[0], d[1] * 100));
+            out.println(na + ": " + sa.line());
+            out.println(nb + ": " + sb.line());
+            out.println(na + " against " + nb + ": " + sa.against(sb));
+        }
+        return 0;
+    }
+
+    /** mosaic sweep graph.json node input "v1;v2;..." out.png: one render per value of one input, in a grid. */
+    private int sweep(List<String> a) throws Exception {
+        Path graphFile = Path.of(a.get(1));
+        String nodeId = a.get(2), input = a.get(3);
+        String[] values = a.get(4).split(";");
+        Path png = Path.of(a.get(5));
+        int frames = Integer.parseInt(opt(a, "--frames", "16")), cols = Integer.parseInt(opt(a, "--cols", String.valueOf(Math.min(values.length, 3))));
+        String json = Files.readString(graphFile, StandardCharsets.UTF_8);
+        MosaicGraph g = MosaicGraph.parse(json);
+        PreviewWorld.View view = viewOf(graphFile, g, a);
+        List<java.awt.image.BufferedImage> imgs = new ArrayList<>();
+        List<String> caps = new ArrayList<>();
+        try (GpuPreview gpu = gpuFor(a)) {
+            for (String v : values) {
+                JsonObject root = JsonParser.parseString(json).getAsJsonObject();
+                boolean found = false;
+                for (JsonElement e : root.getAsJsonArray("nodes")) {
+                    JsonObject n = e.getAsJsonObject();
+                    if (!n.get("id").getAsString().equals(nodeId)) continue;
+                    JsonObject defs = n.has("defaults") ? n.getAsJsonObject("defaults") : new JsonObject();
+                    com.google.gson.JsonArray arr = new com.google.gson.JsonArray();
+                    for (double x : numbers(v.trim())) arr.add(x);
+                    defs.add(input, arr);
+                    n.add("defaults", defs);
+                    found = true;
+                }
+                if (!found) throw new IllegalArgumentException("no node " + nodeId);
+                var img = shoot(gpu, runsOf(root.toString(), opt(a, "--node", null)), view, frames, null, null);
+                imgs.add(img);
+                caps.add(nodeId + "." + input + " = " + v.trim());
+                out.println(nodeId + "." + input + " = " + v.trim() + ":  " + ImageStats.of(img).line());
+            }
+        }
+        write(png, sheet(imgs, caps, cols));
+        out.println("swept into " + png + "  (" + values.length + " renders)");
+        return 0;
+    }
+
+    /** mosaic stats graph.json [--against other.json|vanilla]: the numbers of a render, and how they differ from the reference. */
+    private int stats(List<String> a) throws Exception {
+        String text = graphText(a.get(1)), ref = opt(a, "--against", "vanilla");
+        int frames = Integer.parseInt(opt(a, "--frames", "16"));
+        MosaicGraph g = MosaicGraph.parse(text);
+        PreviewWorld.View view = viewOf(fileOf(a.get(1)), g, a);
+        try (GpuPreview gpu = gpuFor(a)) {
+            var img = shoot(gpu, runsOf(text, opt(a, "--node", null)), view, frames, null, null);
+            String rj = graphText(ref);
+            var rimg = shoot(gpu, runsOf(rj, null), view.with(MosaicGraph.parse(rj).settings(), settings.previewLook), frames, null, null);
+            ImageStats s = ImageStats.of(img), r = ImageStats.of(rimg);
+            double[] d = difference(img, rimg);
+            if (json) {
+                Map<String, Object> m = new java.util.LinkedHashMap<>();
+                m.put("graph", s);
+                m.put("reference", r);
+                m.put("meanDifference", d[0]);
+                m.put("changedPixels", d[1]);
+                out.println(GSON.toJson(m));
+                return 0;
+            }
+            out.println(Path.of(a.get(1)).getFileName() + ":  " + s.line());
+            out.println(Path.of(ref).getFileName() + ":  " + r.line());
+            out.println("against " + Path.of(ref).getFileName() + ":  " + s.against(r)
+                + String.format(Locale.ROOT, "  mean difference %.4f, %.1f%% of pixels changed", d[0], d[1] * 100));
         }
         return 0;
     }
