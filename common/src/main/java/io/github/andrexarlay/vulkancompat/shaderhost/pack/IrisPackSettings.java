@@ -72,7 +72,7 @@ public final class IrisPackSettings {
             var identifiers = IDENT.matcher(line.substring(line.indexOf('#') + 1));
             while (identifiers.find()) names.add(identifiers.group());
         });
-        Map<String, String> defaults = scanOptionDefaults(src, names);
+        Map<String, String> defaults = scanOptionDefaults(src, report.shadersRoot(), names);
         String activeProfile = request.profile() == null ? parse(rawProps, report.dimensions().keySet()).profile() : request.profile();
         Map<String, String> saved = new LinkedHashMap<>();
         for (var override : request.overrides().entrySet()) {
@@ -202,12 +202,10 @@ public final class IrisPackSettings {
      * is on, a commented {@code //#define NAME} is off, and a valued {@code #define}/{@code const} carries its initializer.
      * Only names the pack lists as options are considered, so include guards and internal macros never become options.
      */
-    static Map<String, String> scanOptionDefaults(PackSource src, Set<String> optionNames) throws IOException {
+    private static Map<String, String> scanOptionDefaults(PackSource src, String shadersRoot, Set<String> optionNames) throws IOException {
         Map<String, String> defaults = new LinkedHashMap<>();
         if (optionNames.isEmpty()) return defaults;
-        for (String entry : src.entries()) {
-            if (!(entry.endsWith(".glsl") || entry.endsWith(".fsh") || entry.endsWith(".vsh"))) continue;
-            String text = new String(src.read(entry), StandardCharsets.UTF_8).replace("\r\n", "\n").replace('\r', '\n');
+        IrisPackOptions.forEachOptionSource(src, shadersRoot, (entry, text) -> {
             for (String line : text.split("\n", -1)) {
                 Matcher d = DEFINE_DECL.matcher(line);
                 if (d.matches()) {
@@ -223,7 +221,7 @@ public final class IrisPackSettings {
                     defaults.putIfAbsent(c.group(1), c.group(2).trim());
                 }
             }
-        }
+        });
         return defaults;
     }
 

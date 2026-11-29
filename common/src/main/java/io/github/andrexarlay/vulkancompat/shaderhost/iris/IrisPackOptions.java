@@ -25,6 +25,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Properties;
 import java.util.Set;
+import java.util.function.BiConsumer;
 import java.util.regex.Pattern;
 
 /**
@@ -100,26 +101,37 @@ public final class IrisPackOptions {
         return new IrisPackOptions(pack, report, request);
     }
 
-    private IrisPackOptions(PackSource pack, PackReport report, Request request)
-        throws IOException, SpirvCompiler.SpirvCompileException {
-        if (request.profile() != null && request.profile().length() > 128) throw new PackScanException("shader profile name exceeds 128 characters");
-        Set<String> references = new LinkedHashSet<>();
+    /** Visits shader files and their literal includes before evaluating options or conditions. */
+    public static void forEachOptionSource(PackSource pack, String shadersRoot, BiConsumer<String, String> visitor) throws IOException {
         long chars = 0;
-        // Discover before expanding conditions: enabling an option can introduce a previously inactive include.
-        // Scope is GLSL files plus their literal include closure, with conservative cross-file ambiguity detection.
         Set<String> available = new LinkedHashSet<>(pack.entries());
         Set<String> queued = new LinkedHashSet<>();
         for (String entry : available)
-            if (entry.startsWith(report.shadersRoot()) && entry.matches(".*\\.(?:vsh|fsh|glsl|inc)$")) queued.add(entry);
+            if (entry.startsWith(shadersRoot) && entry.matches(".*\\.(?:vsh|fsh|glsl|inc)$")) queued.add(entry);
         List<String> pending = new ArrayList<>(queued);
         for (int index = 0; index < pending.size(); index++) {
             String entry = pending.get(index);
             String text = new String(pack.read(entry), StandardCharsets.UTF_8).replace("\r\n", "\n").replace('\r', '\n');
             chars += text.length();
             if (chars > IrisSourcePreprocessor.MAX_SOURCE_CHARS) throw new PackScanException("option discovery source budget exceeded");
+            visitor.accept(entry, text);
+            var includes = INCLUDE.matcher(withoutBlockComments(text));
+            while (includes.find()) {
+                String target;
+                try { target = PackPaths.resolveWithin(shadersRoot, entry, includes.group(1)); }
+                catch (PackScanException ignored) { continue; } // The native callback rejects it if the branch becomes live.
+                if (available.contains(target) && queued.add(target)) pending.add(target);
+            }
+        }
+    }
+
+    private IrisPackOptions(PackSource pack, PackReport report, Request request)
+        throws IOException, SpirvCompiler.SpirvCompileException {
+        if (request.profile() != null && request.profile().length() > 128) throw new PackScanException("shader profile name exceeds 128 characters");
+        Set<String> references = new LinkedHashSet<>();
+        forEachOptionSource(pack, report.shadersRoot(), (entry, text) -> {
             String[] raw = text.split("\n", -1);
-            String masked = withoutBlockComments(text);
-            String[] visible = masked.split("\n", -1);
+            String[] visible = withoutBlockComments(text).split("\n", -1);
             List<Edit> edits = new ArrayList<>();
             for (int line = 0; line < visible.length; line++) {
                 var reference = REFERENCE.matcher(visible[line]);
@@ -128,14 +140,7 @@ public final class IrisPackOptions {
                 if (definition != null) edits.add(new Edit(line, definition));
             }
             sources.put(entry, new Source(raw, List.copyOf(edits)));
-            var includes = INCLUDE.matcher(masked);
-            while (includes.find()) {
-                String target;
-                try { target = PackPaths.resolveWithin(report.shadersRoot(), entry, includes.group(1)); }
-                catch (PackScanException ignored) { continue; } // The native callback rejects it if the branch becomes live.
-                if (available.contains(target) && queued.add(target)) pending.add(target);
-            }
-        }
+        });
         for (Source source : sources.values()) for (Edit edit : source.edits()) {
             Definition definition = edit.definition();
             if (definition.bool() && definition.constType() == null && !references.contains(definition.name())) continue;

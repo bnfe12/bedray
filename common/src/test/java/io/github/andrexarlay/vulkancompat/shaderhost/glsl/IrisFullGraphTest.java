@@ -196,6 +196,20 @@ class IrisFullGraphTest {
     }
 
     @Test
+    void settingsInLiteralIncludesEnableTheSamePassesAsTheirShaders() throws IOException {
+        String fragment = "#version 120\n#include \"/lib/options.glsl\"\nvoid main(){gl_FragColor = vec4(1.0);}\n";
+        Path pack = zip("IncludedOptions.zip",
+            "shaders/shaders.properties", "screen=TEMPORAL\nprogram.composite.enabled=TEMPORAL\n",
+            "shaders/lib/options.glsl", "#include \"defaults.settings\"\n",
+            "shaders/lib/defaults.settings", "#define TEMPORAL\n",
+            "shaders/composite.fsh", fragment,
+            "shaders/final.fsh", fragment);
+        var graph = build(pack);
+        assertTrue(graph.success(), () -> graph.status().detail());
+        assertEquals(List.of("composite", "final"), graph.passes().stream().map(IrisPassGraph.FullPass::name).toList());
+    }
+
+    @Test
     void terrainUsesTheNearestAvailableTexturedProgram() throws IOException {
         Path pack = zip("TerrainFallback.zip",
             "shaders/gbuffers_basic.vsh", TERRAIN_VSH,
