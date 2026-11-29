@@ -11,12 +11,13 @@ import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.util.LinkedHashMap;
 import java.util.Map;
+import java.util.Random;
 import java.util.Set;
 
 /**
  * Decodes a pack's custom texture images (shaders.properties {@code texture.*}) into RGBA8
  * pixels the forward executor uploads to sampled views. Paths resolve relative to the pack's shaders root. A declared file
- * that is missing or undecodable is omitted (the executor binds its white fallback), never faked.
+ * that is missing or undecodable is omitted so the executor can use the sampler's fallback.
  */
 public final class IrisCustomTextures {
 
@@ -31,6 +32,26 @@ public final class IrisCustomTextures {
 
     private IrisCustomTextures() {}
 
+    /** Standard generated noisetex, in the same coordinate and channel order as Iris's backed noise texture. */
+    public static Pixels generateNoise(int size) {
+        if (size <= 0 || size > (Integer.MAX_VALUE / 4) / size) {
+            throw new IllegalArgumentException("noiseTextureResolution " + size + " cannot be stored as RGBA8 pixels");
+        }
+        byte[] rgba = new byte[size * size * 4];
+        var random = new Random(0);
+        for (int x = 0; x < size; x++) {
+            for (int y = 0; y < size; y++) {
+                int rgb = random.nextInt();
+                int offset = (y * size + x) * 4;
+                rgba[offset] = (byte) (rgb >> 16);
+                rgba[offset + 1] = (byte) (rgb >> 8);
+                rgba[offset + 2] = (byte) rgb;
+                rgba[offset + 3] = (byte) 255;
+            }
+        }
+        return new Pixels(rgba, size, size, true, false);
+    }
+
     public static Map<String, Pixels> load(PackSource src, String shadersRoot, IrisPackSettings settings) {
         Map<String, Pixels> out = new LinkedHashMap<>();
         Set<String> entries = Set.copyOf(src.entries());
@@ -43,7 +64,7 @@ public final class IrisCustomTextures {
             String path = spec.trim().split("\\s+")[0];
             String entry = shadersRoot + path;
             if (!entries.contains(entry)) {
-                LOGGER.warn("[VKB-IRIS] custom texture '{}' file '{}' not in pack; white fallback", name, entry);
+                LOGGER.warn("[VKB-IRIS] custom texture '{}' file '{}' not in pack", name, entry);
                 continue;
             }
             try {
@@ -51,12 +72,12 @@ public final class IrisCustomTextures {
                 Sampling sampling = entries.contains(metadata) ? readSampling(src, metadata) : Sampling.DEFAULT;
                 Pixels px = decode(src.read(entry), sampling);
                 if (px == null) {
-                    LOGGER.warn("[VKB-IRIS] custom texture '{}' file '{}' not a decodable image; white fallback", name, entry);
+                    LOGGER.warn("[VKB-IRIS] custom texture '{}' file '{}' not a decodable image", name, entry);
                     continue;
                 }
                 out.put(name, px);
             } catch (IOException | RuntimeException e) {
-                LOGGER.warn("[VKB-IRIS] custom texture '{}' read failed ({}); white fallback", name, e.toString());
+                LOGGER.warn("[VKB-IRIS] custom texture '{}' read failed ({})", name, e.toString());
             }
         }
         return out;

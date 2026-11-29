@@ -1,6 +1,7 @@
 package io.github.andrexarlay.vulkancompat.shaderhost.iris;
 
 import io.github.andrexarlay.vulkancompat.shaderhost.glsl.IrisConstDirectives;
+import io.github.andrexarlay.vulkancompat.shaderhost.glsl.IrisUniforms;
 import io.github.andrexarlay.vulkancompat.shaderhost.pack.IrisPackSettings;
 import io.github.andrexarlay.vulkancompat.shaderhost.pack.ProgramName;
 
@@ -27,12 +28,14 @@ public final class IrisTargets {
     private final IrisRenderTargets.Resolution directives;
     private final IrisWorldUniforms.Constants worldConstants;
     private final int shadowMapResolution;
+    private final int generatedNoiseResolution;
     private final int[] ping;
     private int width;
     private int height;
 
     private IrisTargets(List<ColorDesc> colors, List<DepthDesc> depths, List<DepthDesc> shadowDepths, List<ColorDesc> shadowColors,
-                        IrisRenderTargets.Resolution directives, IrisWorldUniforms.Constants worldConstants, int shadowMapResolution) {
+                        IrisRenderTargets.Resolution directives, IrisWorldUniforms.Constants worldConstants, int shadowMapResolution,
+                        int generatedNoiseResolution) {
         this.colors = List.copyOf(colors);
         this.depths = List.copyOf(depths);
         this.shadowDepths = List.copyOf(shadowDepths);
@@ -40,6 +43,7 @@ public final class IrisTargets {
         this.directives = directives;
         this.worldConstants = worldConstants;
         this.shadowMapResolution = shadowMapResolution;
+        this.generatedNoiseResolution = generatedNoiseResolution;
         this.ping = new int[colors.size()];
     }
 
@@ -76,33 +80,44 @@ public final class IrisTargets {
         List<DepthDesc> depths = List.of(new DepthDesc(0, D32), new DepthDesc(1, D32), new DepthDesc(2, D32));
         List<DepthDesc> shadowDepths = List.of(new DepthDesc(0, D32), new DepthDesc(1, D32));
         List<ColorDesc> shadowColors = List.of(new ColorDesc(0, "RGBA8", vkFormat("RGBA8")), new ColorDesc(1, "RGBA8", vkFormat("RGBA8")));
+        boolean needsNoise = settings.customTexturePixels("noise") == null
+            && passes.stream().anyMatch(pass -> pass.allSamplerBindings().contains(IrisUniforms.GB_NOISE_BINDING));
+        int noiseResolution = needsNoise ? resolveResolution(programs, "noiseTextureResolution", 256) : 0;
         return new IrisTargets(colors, depths, shadowDepths, shadowColors, directives,
-            IrisWorldUniforms.Constants.resolve(programs), resolveShadowMapResolution(programs));
+            IrisWorldUniforms.Constants.resolve(programs), resolveShadowMapResolution(programs), noiseResolution);
     }
 
     static int resolveShadowMapResolution(List<IrisRenderTargets.ProgramDirectives> programs) {
+        return resolveResolution(programs, "shadowMapResolution", 1024);
+    }
+
+    private static int resolveResolution(List<IrisRenderTargets.ProgramDirectives> programs, String name, int defaultResolution) {
         Integer resolution = null;
         for (var program : programs) {
             for (var directive : program.directives()) {
-                if (!directive.name().equals("shadowMapResolution")) continue;
+                if (!directive.name().equals(name)) continue;
                 Float value = IrisConstDirectives.number(directive.value());
                 if (directive.type() != IrisConstDirectives.Type.INT || value == null
                         || value <= 0 || value >= (double) Integer.MAX_VALUE || value != value.intValue()) {
-                    throw new IllegalArgumentException(program.program() + ": shadowMapResolution needs a positive integer");
+                    throw new IllegalArgumentException(program.program() + ": " + name + " needs a positive integer");
                 }
                 int size = value.intValue();
                 if (resolution != null && resolution != size) {
-                    throw new IllegalArgumentException(program.program() + ": shadowMapResolution " + size
+                    throw new IllegalArgumentException(program.program() + ": " + name + " " + size
                         + " conflicts with " + resolution);
                 }
                 resolution = size;
             }
         }
-        return resolution == null ? 1024 : resolution;
+        return resolution == null ? defaultResolution : resolution;
     }
 
     public int shadowMapResolution() {
         return shadowMapResolution;
+    }
+
+    public int generatedNoiseResolution() {
+        return generatedNoiseResolution;
     }
 
     public static int vkFormat(String format) {

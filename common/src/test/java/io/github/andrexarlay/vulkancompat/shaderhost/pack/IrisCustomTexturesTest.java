@@ -2,6 +2,7 @@ package io.github.andrexarlay.vulkancompat.shaderhost.pack;
 
 import io.github.andrexarlay.vulkancompat.shaderhost.glsl.IrisUniforms;
 import io.github.andrexarlay.vulkancompat.shaderhost.iris.IrisPassGraph;
+import io.github.andrexarlay.vulkancompat.shaderhost.iris.IrisTargets;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
@@ -16,6 +17,7 @@ import java.util.Map;
 import java.util.zip.ZipEntry;
 import java.util.zip.ZipOutputStream;
 
+import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
@@ -27,6 +29,12 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
  * the executor can upload to a sampled view, instead of binding the 1x1 white fallback.
  */
 class IrisCustomTexturesTest {
+
+    private static final String NOISE_PASS = """
+        #version 120
+        uniform sampler2D noisetex;
+        void main() { gl_FragColor = texture2D(noisetex, vec2(0.5)); }
+        """;
 
     @TempDir
     Path tmp;
@@ -50,7 +58,7 @@ class IrisCustomTexturesTest {
                 "texture.noise=tex/noise.png\ntexture.composite.absent=tex/missing.png\n");
             putBytes(z, "shaders/tex/noise.png", png2x2());
             put(z, "shaders/tex/noise.png.mcmeta", "{\"texture\":{\"blur\":true,\"clamp\":false}}");
-            put(z, "shaders/final.fsh", "#version 120\nvoid main(){gl_FragColor=vec4(1.0);}\n");
+            put(z, "shaders/final.fsh", NOISE_PASS);
         }
         return p;
     }
@@ -69,6 +77,9 @@ class IrisCustomTexturesTest {
             var bindings = IrisUniforms.customTextureBindings(s.customTextureDirectives().keySet());
             assertEquals(IrisUniforms.GB_SAMPLERS.get("noisetex"), bindings.get("noise"));
             assertEquals(IrisUniforms.GB_CUSTOM_BINDING_BASE, bindings.get("composite.absent"));
+            var graph = IrisPassGraph.buildRasterFolder(src, report, s, "");
+            assertTrue(graph.success(), () -> graph.status().detail());
+            assertEquals(0, IrisTargets.create(s, graph.passes()).generatedNoiseResolution());
             byte[] rgba = px.rgba();
             assertEquals(16, rgba.length, "2x2 RGBA8 = 16 bytes");
             // (0,0) red opaque
@@ -81,6 +92,37 @@ class IrisCustomTexturesTest {
             assertEquals((byte) 0xFF, rgba[13]);
             assertEquals((byte) 0xFF, rgba[14]);
             assertEquals((byte) 0x80, rgba[15]);
+        }
+    }
+
+    @Test
+    void generatedNoiseMatchesIrisPixelsAndSampling() {
+        var pixels = IrisCustomTextures.generateNoise(2);
+        assertEquals(2, pixels.width());
+        assertEquals(2, pixels.height());
+        assertArrayEquals(new byte[]{
+            0x20, (byte) 0xB4, 0x60, (byte) 0xFF, (byte) 0x93, (byte) 0xCB, 0x7A, (byte) 0xFF,
+            (byte) 0xD9, 0x51, 0x38, (byte) 0xFF, 0x39, 0x70, (byte) 0xBE, (byte) 0xFF
+        }, pixels.rgba());
+        assertTrue(pixels.blur());
+        assertFalse(pixels.clamp());
+    }
+
+    @Test
+    void usesPackNoiseResolutionOrDefault() throws IOException {
+        for (int resolution : new int[]{64, 256}) {
+            Path file = tmp.resolve("Noise" + resolution + ".zip");
+            try (var zip = new ZipOutputStream(Files.newOutputStream(file))) {
+                String directive = resolution == 64 ? "const int noiseTextureResolution = 64;" : "";
+                put(zip, "shaders/final.fsh", NOISE_PASS.replace("uniform", directive + "\nuniform"));
+            }
+            try (PackSource src = PackSource.open(file, ScanLimits.DEFAULT)) {
+                var report = ShaderpackScanner.scan(src);
+                var settings = IrisPackSettings.parse(src, report);
+                var graph = IrisPassGraph.buildRasterFolder(src, report, settings, "");
+                assertTrue(graph.success(), () -> graph.status().detail());
+                assertEquals(resolution, IrisTargets.create(settings, graph.passes()).generatedNoiseResolution());
+            }
         }
     }
 

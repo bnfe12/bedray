@@ -195,6 +195,7 @@ public final class IrisForwardExecutor implements AutoCloseable {
     private final Set<String> loggedSkips = new LinkedHashSet<>();
     private final Map<Integer, String> customNames = new LinkedHashMap<>();
     private final Map<Integer, RtMemory.Img> customImages = new LinkedHashMap<>();
+    private IrisCustomTextures.Pixels generatedNoise;
 
     private final Consumer<Runnable> destroyAfterSubmit;
     private final int engineColorFormat;
@@ -284,6 +285,7 @@ public final class IrisForwardExecutor implements AutoCloseable {
         this.targets = settings != null ? IrisTargets.create(settings, result.passes()) : null;
         worldSmoothing = targets == null ? null : new IrisWorldUniforms.Smoothing(targets.worldConstants());
         this.customNames.clear();
+        generatedNoise = null;
         if (settings != null) {
             Set<Integer> usedBindings = new LinkedHashSet<>();
             for (var pass : result.passes()) usedBindings.addAll(pass.allSamplerBindings());
@@ -291,6 +293,7 @@ public final class IrisForwardExecutor implements AutoCloseable {
                 .forEach((name, binding) -> {
                     if (usedBindings.contains(binding)) customNames.put(binding, name);
                 });
+            if (targets.generatedNoiseResolution() > 0) customNames.put(IrisUniforms.GB_NOISE_BINDING, "noise");
         }
         this.shadowSamplerBindings.clear();
         for (IrisPassGraph.FullPass pass : result.passes()) {
@@ -584,6 +587,7 @@ public final class IrisForwardExecutor implements AutoCloseable {
             return;
         }
         int shadowSize = targets.shadowMapResolution();
+        int noiseSize = targets.generatedNoiseResolution();
         try (MemoryStack stack = MemoryStack.stackPush()) {
             var properties = VkPhysicalDeviceProperties.calloc(stack);
             VK10.vkGetPhysicalDeviceProperties(device.getPhysicalDevice(), properties);
@@ -593,7 +597,12 @@ public final class IrisForwardExecutor implements AutoCloseable {
             if (shadowSize > maximum) {
                 throw new IllegalArgumentException("shadowMapResolution " + shadowSize + " exceeds device limit " + maximum);
             }
+            if (noiseSize > limits.maxImageDimension2D()) {
+                throw new IllegalArgumentException("noiseTextureResolution " + noiseSize + " exceeds device limit "
+                    + limits.maxImageDimension2D());
+            }
         }
+        if (noiseSize > 0 && generatedNoise == null) generatedNoise = IrisCustomTextures.generateNoise(noiseSize);
         VK10.vkDeviceWaitIdle(device);
         destroyImages();
         targets.setSize(width, height);
@@ -641,14 +650,15 @@ public final class IrisForwardExecutor implements AutoCloseable {
             VK10.VK_IMAGE_USAGE_SAMPLED_BIT | VK10.VK_IMAGE_USAGE_TRANSFER_DST_BIT);
         customImages.clear();
         for (Map.Entry<Integer, String> e : customNames.entrySet()) {
-            IrisCustomTextures.Pixels px = settings.customTexturePixels(e.getValue());
+            IrisCustomTextures.Pixels px = customPixels(e.getKey());
             if (px == null) {
                 continue;
             }
             customImages.put(e.getKey(), memory.createImage("iris_custom_" + e.getValue(), px.width(), px.height(),
                 VK10.VK_FORMAT_R8G8B8A8_UNORM, VK10.VK_IMAGE_USAGE_SAMPLED_BIT | VK10.VK_IMAGE_USAGE_TRANSFER_DST_BIT));
             if (e.getKey() == IrisUniforms.GB_NOISE_BINDING) {
-                LOGGER.info("[VKB-IRIS] pack noisetex {}x{} blur={} clamp={}", px.width(), px.height(), px.blur(), px.clamp());
+                LOGGER.info("[VKB-IRIS] {} noisetex {}x{} blur={} clamp={}",
+                    px == generatedNoise ? "generated" : "pack", px.width(), px.height(), px.blur(), px.clamp());
             } else if (e.getValue().contains(".") && loggedSkips.add("texture:" + e.getValue())) {
                 LOGGER.info("[VKB-IRIS] pack texture {} {}x{} blur={} clamp={}", e.getValue(),
                     px.width(), px.height(), px.blur(), px.clamp());
@@ -1068,7 +1078,7 @@ public final class IrisForwardExecutor implements AutoCloseable {
             boolean depth = b == 1 || b == OPAQUE_DEPTH_BINDING || b == PRE_HAND_DEPTH_BINDING || b == 19 || b == 20;
             long sampler = shadow.contains(b) ? compareSampler : depth ? nearestSampler : mips ? mipSampler : linearSampler;
             if (customImages.containsKey(b)) {
-                var pixels = settings.customTexturePixels(customNames.get(b));
+                var pixels = customPixels(b);
                 if (pixels.clamp()) {
                     sampler = pixels.blur() ? linearSampler : nearestSampler;
                 } else {
@@ -1163,11 +1173,16 @@ public final class IrisForwardExecutor implements AutoCloseable {
 
     private void uploadCustomTextures(VkCommandBuffer cmd, MemoryStack stack) {
         for (Map.Entry<Integer, RtMemory.Img> e : customImages.entrySet()) {
-            IrisCustomTextures.Pixels px = settings.customTexturePixels(customNames.get(e.getKey()));
+            IrisCustomTextures.Pixels px = customPixels(e.getKey());
             if (px != null) {
                 uploadPixels(cmd, stack, e.getValue(), px.rgba(), px.width(), px.height());
             }
         }
+    }
+
+    private IrisCustomTextures.Pixels customPixels(int binding) {
+        if (binding == IrisUniforms.GB_NOISE_BINDING && generatedNoise != null) return generatedNoise;
+        return settings.customTexturePixels(customNames.get(binding));
     }
 
     private void uploadPixels(VkCommandBuffer cmd, MemoryStack stack, RtMemory.Img img, byte[] rgba, int w, int h) {
@@ -1452,6 +1467,7 @@ public final class IrisForwardExecutor implements AutoCloseable {
                 repeatLinearSampler = 0L;
             }
         }
+        generatedNoise = null;
         graph = null;
     }
 }

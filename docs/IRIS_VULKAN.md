@@ -29,6 +29,8 @@ toggle these elements through `shaders.properties`. The pack's sky shaders contr
 The raster host loads pack PNGs referenced by `texture.<stage>.<sampler>` for that stage, including `final`
 for `texture.composite.*`. The `texture.noise` PNG supplies `noisetex` when the stage has no override.
 An adjacent `.mcmeta` sets image filtering (`blur`) and edge behavior (`clamp`).
+If the pack does not supply a noise image, Bedray generates a repeating RGB noise texture with linear filtering
+at `noiseTextureResolution`, which defaults to 256 × 256.
 
 When a pack has no terrain program, the captured terrain can use `gbuffers_textured_lit`, `gbuffers_textured`
 or `gbuffers_basic` in that order. The fallback runs in the terrain stage with the terrain mesh.
