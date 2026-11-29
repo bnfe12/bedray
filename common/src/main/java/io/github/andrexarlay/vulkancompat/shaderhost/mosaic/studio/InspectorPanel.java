@@ -965,7 +965,7 @@ final class InspectorPanel extends Panels.Listening {
         row.setOpaque(false);
         row.setAlignmentX(0);
         row.setMaximumSize(new Dimension(Integer.MAX_VALUE, 80));
-        row.add(button("Save preset...", "Save the changed values of this graph as a preset of your own", () -> {
+        row.add(button("Save...", "Save the changed values of this graph as a preset of your own", () -> {
             if (model.doc.settings.isEmpty()) {
                 model.say("No changed graph settings to save", MUTED);
                 return;

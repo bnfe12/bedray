@@ -55,6 +55,7 @@ final class ProjectStore {
                 o.addProperty("panX", g.panX);
                 o.addProperty("panY", g.panY);
                 o.addProperty("zoom", g.zoom);
+                o.addProperty("autoFit", g.autoFitted()); // a view nobody moved is fitted again on open
             }
             Files.writeString(d.resolve("project.json"), GSON.toJson(o), StandardCharsets.UTF_8);
         } catch (Exception ignored) {
@@ -79,7 +80,7 @@ final class ProjectStore {
                 }
                 m.primary = m.selection.isEmpty() ? null : m.selection.iterator().next();
             }
-            if (g != null && o.has("zoom")) {
+            if (g != null && o.has("zoom") && !(o.has("autoFit") && o.get("autoFit").getAsBoolean())) {
                 g.panX = o.get("panX").getAsDouble();
                 g.panY = o.get("panY").getAsDouble();
                 g.zoom = o.get("zoom").getAsDouble();

@@ -187,6 +187,8 @@ final class GraphPanel extends JComponent {
         return model.doc.nodes.isEmpty();
     }
 
+    boolean autoFitted() { return autoFit; }
+
     /** The view was restored from project metadata: do not auto-fit on the first paint. */
     void markFitted() {
         fitted = true;
