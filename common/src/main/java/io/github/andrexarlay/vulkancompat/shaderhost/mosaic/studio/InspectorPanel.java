@@ -1213,13 +1213,8 @@ final class InspectorPanel extends Panels.Listening {
         JTextField sig = field(def.signature == null ? "" : io.github.andrexarlay.vulkancompat.shaderhost.mosaic.MosaicSlang.fromGlsl(def.signature));
         content.add(sig);
         content.add(section("Code (Slang)"));
-        JTextArea body = new JTextArea(def.slang != null ? def.slang
-            : io.github.andrexarlay.vulkancompat.shaderhost.mosaic.MosaicSlang.fromGlsl(def.glsl == null ? "" : def.glsl), 10, 20);
-        body.setFont(MONO);
-        body.setBackground(CODE_BG);
-        body.setForeground(TEXT);
-        body.setCaretColor(TEXT);
-        body.setTabSize(4);
+        CodeArea body = new CodeArea(def.slang != null ? def.slang
+            : io.github.andrexarlay.vulkancompat.shaderhost.mosaic.MosaicSlang.fromGlsl(def.glsl == null ? "" : def.glsl));
         JScrollPane sp = scroll(body);
         sp.setAlignmentX(0);
         sp.setPreferredSize(new Dimension(width, 200));

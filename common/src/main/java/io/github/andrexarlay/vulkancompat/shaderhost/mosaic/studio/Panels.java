@@ -287,17 +287,13 @@ final class Panels {
     // ================================================================== generated code
 
     static final class CodePanel extends Listening {
-        final JTextArea text = new JTextArea();
+        final CodeArea text = new CodeArea("");
         final JScrollPane root;
         String shown = "";
 
         CodePanel(StudioModel m) {
             super(m);
             text.setEditable(false);
-            text.setFont(MONO);
-            text.setBackground(CODE_BG);
-            text.setForeground(TEXT);
-            text.setBorder(new EmptyBorder(6, 8, 6, 8));
             root = scroll(text);
             refresh();
         }
@@ -311,6 +307,7 @@ final class Panels {
             for (int i = 0; i < lines.length; i++) sb.append(String.format("%4d  ", i + 1)).append(lines[i]).append('\n');
             int caret = text.getCaretPosition();
             text.setText(sb.toString());
+            text.highlight();
             text.setCaretPosition(Math.min(caret, text.getDocument().getLength()));
         }
 
