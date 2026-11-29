@@ -218,22 +218,45 @@ public final class MosaicEffects {
 
     // ---------------------------------------------------------------- rendering: voxels, rays, paths
     static {
-        add("Rendering", "vec4 voxelRender(vec2 uv, float shadows = 1, float maxDistance = 96, float shadowDistance = 64, vec3 sunColor = vec3(1.0, 0.95, 0.85), float skyAmbient = 0.35, vec3 torchColor = vec3(1.0, 0.7, 0.4), float torchStrength = 1.2, float glowStrength = 1.5, float surfaceOffset = 0.5)",
-            "Voxel render", "Renders the world volume by itself: block colours, sun with voxel shadows, sky and torch light."
-                + " Works without hardware ray tracing.", """
+        add("Rendering", "vec4 voxelRender(vec2 uv, float shadows = 1, float maxDistance = 160, float shadowDistance = 64, vec3 sunColor = vec3(1.0, 0.95, 0.85), float skyAmbient = 0.55, vec3 torchColor = vec3(1.0, 0.7, 0.4), float torchStrength = 1.2, float glowStrength = 1.5, float surfaceOffset = 0.5, float texture = 0.22, float occlusion = 0.45, vec3 waterColor = vec3(0.1, 0.28, 0.5), float waterDensity = 0.35, float fogFrom = 0.6)",
+            "Voxel render", "Renders the world volume by itself: block colours with a pixel texture (texture), sun with voxel shadows,"
+                + " sky and torch light, corner shading (occlusion), water that deepens with depth, far blocks fading into the sky"
+                + " from fogFrom of maxDistance. Works without hardware ray tracing.", """
             vec3 o = mosaicEye(), d = mosaicViewDir(uv), n, n2;
             float m, m2;
             float t = mosaicVoxelTrace(o, d, maxDistance, n, m);
-            if (t < 0.0) return vec4(mosaicSky(d), 1.0);
+            vec3 skyC = mosaicSky(d);
+            if (t < 0.0) { // open sky, or water out to the horizon
+                float wFar = mosaicMaterialPath(o, d, maxDistance, 1.0);
+                return vec4(wFar > 0.0 ? mix(skyC, waterColor * skyC * 2.0, 0.7) : skyC, 1.0);
+            }
             vec3 p = o + d * t;
+            vec3 wpos = frame.cameraPosition.xyz + p;
             vec3 albedo = mosaicAlbedo(m);
+            // the game's textures are 16 x 16: every texel a little lighter or darker
+            albedo *= 1.0 + texture * (mosaicHash31(floor((wpos - n * 0.01) * 16.0)) - 0.5) * 2.0;
             float sky = mosaicSkyLightAt(p + n * surfaceOffset), lamp = mosaicBlockLightAt(p + n * surfaceOffset);
+            // corners: blocks beside the face darken its edges, like the game's smooth lighting
+            vec3 tu = abs(n.x) > 0.5 ? vec3(0.0, 0.0, 1.0) : vec3(1.0, 0.0, 0.0);
+            vec3 tv = abs(n.y) > 0.5 ? vec3(0.0, 0.0, 1.0) : vec3(0.0, 1.0, 0.0);
+            vec3 fp = fract(wpos), q = p + n * 0.5;
+            vec2 f = vec2(dot(fp, tu), dot(fp, tv));
+            float occ = 0.0;
+            occ += (mosaicMaterialAt(q + tu) >= 3.0 ? 1.0 : 0.0) * smoothstep(0.4, 1.0, f.x);
+            occ += (mosaicMaterialAt(q - tu) >= 3.0 ? 1.0 : 0.0) * smoothstep(0.6, 0.0, f.x);
+            occ += (mosaicMaterialAt(q + tv) >= 3.0 ? 1.0 : 0.0) * smoothstep(0.4, 1.0, f.y);
+            occ += (mosaicMaterialAt(q - tv) >= 3.0 ? 1.0 : 0.0) * smoothstep(0.6, 0.0, f.y);
+            float ao = 1.0 - occlusion * clamp(occ, 0.0, 1.5) / 1.5;
             vec3 L = mosaicSunDir();
             float ndl = max(dot(n, L), 0.0);
             float vis = (shadows > 0.5 && ndl > 0.0) ? (mosaicVoxelTrace(p + n * 0.01, L, shadowDistance, n2, m2) < 0.0 ? 1.0 : 0.0) : 1.0;
-            vec3 light = sunColor * ndl * vis * sky + mosaicSky(n) * skyAmbient * sky + torchColor * lamp * lamp * torchStrength;
+            vec3 light = sunColor * ndl * vis * sky + mosaicSky(n) * skyAmbient * sky * ao + torchColor * lamp * lamp * torchStrength * ao;
             vec3 c = albedo * light;
             if (m == 2.0 || m == 13.0) c += albedo * glowStrength;
+            // water between the eye and the block: absorbs with depth
+            float w = mosaicMaterialPath(o, d, t, 1.0);
+            if (w > 0.0) c = mix(c, waterColor * (0.35 + 0.65 * sky), 1.0 - exp(-w * waterDensity)) * 0.92 + waterColor * 0.08;
+            c = mix(c, skyC, smoothstep(maxDistance * fogFrom, maxDistance, t));
             return vec4(c, 1.0);""");
         add("Rendering", "vec4 voxelSunShadow(vec4 color, vec2 uv, float darkness = 0.55, float maxDistance = 64, float farShadowFrom = 40, float farShadowTo = 192, float bias = 0.03, float biasPerBlock = 0.004, float selfHit = 0.35, float moonStrength = 0.35, float horizonFade = 0.15, float sunAngularRadius = 0.02)",
             "Sun shadows (voxels)", "Shadows of the sun (the moon at night) through the world volume up to maxDistance, then the height field"
@@ -309,14 +332,15 @@ public final class MosaicEffects {
             vec3 light = shaftColor * sum / float(k) * strength * edge * clamp(L.y * sunHeightFade, 0.0, 1.0);
             return vec4(color.rgb + light, color.a);""");
         add("Rendering", "vec4 pathTraceGI(vec4 color, vec2 uv, float samples = 2, float bounces = 2, float strength = 1, float maxDistance = 32, float shadowDistance = 48, vec3 sunColor = vec3(1.0, 0.95, 0.85), vec3 torchColor = vec3(1.0, 0.7, 0.4), float glowStrength = 2, float skyStrength = 1)",
-            "Path-traced GI", "Bounces light through the world volume (voxel paths with sun, sky and torches) and adds"
-                + " it to the image. Noisy: more samples cost more.", """
+            "Path-traced GI", "Bounces light through the world volume (voxel paths with sun, sky and torches) and relights"
+                + " the image with it: open ground stays, covered corners darken, bounced sun brightens and tints what is near."
+                + " Noisy: more samples cost more (Temporal smoothing calms it).", """
             float t0 = mosaicDepth(uv);
             if (t0 >= 1.0e5) return color;
             vec3 n0 = mosaicNormal(uv);
             vec3 p0 = mosaicHitPos(uv) + n0 * 0.02;
             uint seed = uint(uv.x * frame.viewSize.x) * 1973u + uint(uv.y * frame.viewSize.y) * 9277u + uint(frame.timing.z) * 26699u;
-            vec3 L = mosaicSunDir(), irradiance = vec3(0.0);
+            vec3 L = mosaicSunDir(), irradiance = vec3(0.0), skyIrr = vec3(0.0);
             int ns = int(clamp(samples, 1.0, 16.0)), nb = int(clamp(bounces, 1.0, 4.0));
             for (int s = 0; s < ns; s++) {
                 vec3 pos = p0, nrm = n0, throughput = vec3(1.0);
@@ -332,7 +356,7 @@ public final class MosaicEffects {
                     vec3 hn, sn;
                     float hm, sm;
                     float tt = mosaicVoxelTrace(pos, dir, maxDistance, hn, hm);
-                    if (tt < 0.0) { irradiance += throughput * mosaicSky(dir) * skyStrength; break; }
+                    if (tt < 0.0) { skyIrr += throughput * mosaicSky(dir) * skyStrength; break; }
                     vec3 hp = pos + dir * tt;
                     vec3 alb = mosaicAlbedo(hm);
                     float lamp = mosaicBlockLightAt(hp + hn * 0.5), sky = mosaicSkyLightAt(hp + hn * 0.5);
@@ -346,7 +370,12 @@ public final class MosaicEffects {
                 }
             }
             irradiance /= float(ns);
-            return vec4(color.rgb + color.rgb * irradiance * strength, color.a);""");
+            skyIrr /= float(ns);
+            // the image already holds the game's (white) sky light: relight it against what an open surface gets from the sky, so
+            // open ground stays as it is, covered corners darken and bounced sun brightens (and tints) what is near it
+            vec3 open = max(0.5 * (mosaicSky(vec3(0.0, 1.0, 0.0)) + mosaicSky(normalize(vec3(1.0, 0.25, 0.0)))) * skyStrength, vec3(0.02));
+            vec3 gi = skyIrr / open + irradiance / max(dot(open, vec3(0.2126, 0.7152, 0.0722)), 0.05);
+            return vec4(color.rgb * mix(vec3(1.0), gi, strength), color.a);""");
         add("Rendering", "vec4 rtAmbientOcclusion(vec4 color, vec2 uv, float radius = 1.5, float samples = 4, float strength = 0.8, float bias = 0.02)",
             "RT ambient occlusion", "Hardware rays around each surface darken corners and crevices: radius in blocks.", """
             if (mosaicDepth(uv) >= 1.0e5) return color;
