@@ -182,6 +182,56 @@ PathPtRecord emptyPathPtRecord() {
     return record;
 }
 
+// Mosaic Studio's material stage: the hook a "Your material (path tracer)" node of the renderer graph writes (Apply to
+// Bedray replaces this body with the stage's node graph). Every surface a path reaches - the camera hit and every bounce -
+// passes through it before it is shaded: change its albedo, roughness, metalness and emission by where it is (world
+// position), how it faces (shading normal) and what it is (material id). Bedray's own build leaves the surface unchanged.
+void materialStudio(inout float3 albedo, inout float roughness, inout float metallic, inout float3 emission,
+                    float3 worldPosition, float3 normal, float materialId) {
+}
+
+// Mosaic Studio's light stage ("Your light (path tracer)"): every direct-light sample a path vertex takes - the sun, the
+// moon and block emitters - passes its radiance through here: tint the sun by the hour, weaken the moon, colour torches.
+// lightKind: 0 block emitter, 1 sun, 2 moon; direction points toward the light. Identity in Bedray's own build.
+void lightStudio(inout float3 radiance, float3 direction, float3 worldPosition, float lightKind) {
+}
+
+// Mosaic Studio's sky light stage ("Your sky light (path tracer)"): the sky radiance a path collects when it escapes -
+// the light the sky gives to every bounce (and, at bounce 0, the sky the camera sees). Identity in Bedray's own build.
+void skyLightStudio(inout float3 radiance, float3 direction, float bounce) {
+}
+
+// Mosaic Studio's medium stage ("Your medium (path tracer)"): every segment a path flies, in air and in water, adds
+// inScatter (light scattered toward the path, before the segment's transmittance) and multiplies the path by
+// transmittance: fog, haze, coloured water inside the light transport. start and direction are camera-relative,
+// segmentLength in blocks, inWater 1 under water. Identity in Bedray's own build (no scattering, full transmittance).
+void mediumStudio(inout float3 inScatter, inout float3 transmittance, float3 start, float3 direction, float segmentLength,
+                  float inWater) {
+}
+
+// Mosaic Studio's emission stage ("Your emission (path tracer)"): the emission a path sees on a glowing surface (lava,
+// lamps, emissive textures) before it is added; bounce 0 is what the camera sees. NEE lighting from emitters is the light
+// stage. Identity in Bedray's own build.
+void emissionStudio(inout float3 emission, float3 worldPosition, float bounce) {
+}
+
+// Mosaic Studio's bounce stage ("Your bounce (path tracer)"): the weight a path carries on after a BSDF sample (lobe 1
+// diffuse, 2 specular, 4 transmission), with the new direction, the shading normal and the depth. Scaling it is an
+// artistic, not a physical change (energy may be gained or lost). Identity in Bedray's own build.
+void bounceStudio(inout float3 weight, float lobe, float3 direction, float3 normal, float depth) {
+}
+
+// Mosaic Studio's roulette stage ("Your roulette (path tracer)"): the survival probability of Russian roulette at a depth
+// (the estimate stays unbiased for any value in (0, 1]: lower ends paths sooner, faster and noisier). Identity in
+// Bedray's own build.
+void rouletteStudio(inout float survival, float depth, float3 throughput) {
+}
+
+// Mosaic Studio's path output stage ("Your path output (path tracer)"): the radiance one path brings back, before
+// Bedray's firefly clamp and the denoiser, with its depth and surface hits. Identity in Bedray's own build.
+void pathOutputStudio(inout float3 radiance, float depth, float surfaceHits) {
+}
+
 // The emitter decision of a first vertex, made on the decoded material - the twin of ptTerminalEmits in
 // experimental/restir_pt.slang.  HIT_FLAG_EMISSIVE is a backend hint the hardware traversal never sets.
 bool ptTerminalEmitsMaterial(MaterialSample material) {
@@ -529,7 +579,12 @@ float3 pathTraceDirectTerm<T : ISceneTracer>(T traversal, MaterialAtlas atlas, B
         return zero;
     }
     float3 estimator = leafBack > 0.0 ? leafTerm : bsdf;
-    return estimator * light.radiance * transmittance * beamWeight / max(light.sourcePdf, 1.0e-6);
+    float3 lightRadiance = light.radiance;
+    // Mosaic Studio's light stage (identity unless one is applied); kept non-negative
+    lightStudio(lightRadiance, arrival, surface.hit.worldPosition,
+        light.kind == LightKind.Sun ? 1.0 : (light.kind == LightKind.Moon ? 2.0 : 0.0));
+    lightRadiance = max(lightRadiance, float3(0.0));
+    return estimator * lightRadiance * transmittance * beamWeight / max(light.sourcePdf, 1.0e-6);
 }
 
 // How far up, and past how many blockers, the search for the surface of the
@@ -686,6 +741,15 @@ PathTraceResult tracePathWithField<T : ISceneTracer, L : ILightSampler, E : IEnv
             // A ray inside the body that finds no surface still crossed water:
             // the tail is absorbed like every other segment (the legacy bound
             // of 48 blocks keeps an open ray from going black at the far plane).
+            {
+                // Mosaic Studio's medium stage over the open segment (identity unless one is applied)
+                float3 studioIn = float3(0.0), studioT = float3(1.0);
+                float openTail = clamp(ray.tMax - mediumStart, 0.0, 1024.0);
+                mediumStudio(studioIn, studioT, ray.origin + ray.direction * mediumStart, ray.direction, openTail,
+                    medium.inside ? 1.0 : 0.0);
+                result.radiance += throughput * max(studioIn, float3(0.0));
+                throughput *= clamp(studioT, float3(0.0), float3(1.0));
+            }
             if (medium.inside) {
                 float tail = clamp(ray.tMax - mediumStart, 0.0, 48.0);
                 float3 tailMidpoint = ray.origin + ray.direction * (mediumStart + tail * 0.5);
@@ -718,6 +782,8 @@ PathTraceResult tracePathWithField<T : ISceneTracer, L : ILightSampler, E : IEnv
             }
             float3 sky = bodiesVisible ? environment.radiance(escape)
                 : glossyEscape ? environment.viewRadiance(escape) : environment.skyRadiance(escape);
+            skyLightStudio(sky, escape, float(result.surfaceHits)); // Mosaic Studio's sky light stage (identity unless applied)
+            sky = max(sky, float3(0.0));
             result.radiance += throughput * escapeWeight * sky;
             result.flags |= PATH_TRACE_FLAG_ENVIRONMENT;
             break;
@@ -731,6 +797,15 @@ PathTraceResult tracePathWithField<T : ISceneTracer, L : ILightSampler, E : IEnv
         // Distance absorption of the segment that ends on this candidate.  The
         // in-scattered light is added at the throughput the segment started
         // with; the transmitted part continues through the extinction.
+        {
+            // Mosaic Studio's medium stage over this segment (identity unless one is applied)
+            float3 studioIn = float3(0.0), studioT = float3(1.0);
+            float studioSegment = max(hit.t - mediumStart, 0.0);
+            mediumStudio(studioIn, studioT, ray.origin + ray.direction * mediumStart, ray.direction, studioSegment,
+                medium.inside ? 1.0 : 0.0);
+            result.radiance += throughput * max(studioIn, float3(0.0));
+            throughput *= clamp(studioT, float3(0.0), float3(1.0));
+        }
         if (medium.inside) {
             float segment = max(hit.t - mediumStart, 0.0);
             float3 midpoint = ray.origin + ray.direction * (mediumStart + segment * 0.5);
@@ -746,6 +821,13 @@ PathTraceResult tracePathWithField<T : ISceneTracer, L : ILightSampler, E : IEnv
             result.flags |= PATH_TRACE_FLAG_TRUNCATED;
             break;
         }
+        // Mosaic Studio's material stage (identity unless one is applied); results are kept physical below
+        materialStudio(surface.material.albedo, surface.material.roughness, surface.material.metallic, surface.material.emission,
+            surface.hit.worldPosition, surface.shadingNormal, float(surface.material.materialId));
+        surface.material.albedo = clamp(surface.material.albedo, float3(0.0), float3(1.0));
+        surface.material.roughness = clamp(surface.material.roughness, 0.0, 1.0);
+        surface.material.metallic = clamp(surface.material.metallic, 0.0, 1.0);
+        surface.material.emission = max(surface.material.emission, float3(0.0));
 
         // The AO-only continuation asks whether the environment is occluded, not for another reflected or lit
         // vertex. A window filters that test; treating it as an opaque AO hit would blacken the room behind it.
@@ -833,7 +915,9 @@ PathTraceResult tracePathWithField<T : ISceneTracer, L : ILightSampler, E : IEnv
         if (pathSeesEmission(result.surfaceHits, glossyEscape, options.emitterNeeAvailable)
             || (any(surface.material.emission > 0.0)
                 && pathEmitterOutsideNeeRadius(options, segmentAdvance + hit.t, ray.direction))) {
-            result.radiance += throughput * surface.material.emission;
+            float3 seenEmission = surface.material.emission;
+            emissionStudio(seenEmission, surface.hit.worldPosition, float(result.surfaceHits)); // Mosaic Studio's emission stage
+            result.radiance += throughput * max(seenEmission, float3(0.0));
         }
 
         // ---- Next-event estimation ----
@@ -1054,7 +1138,9 @@ PathTraceResult tracePathWithField<T : ISceneTracer, L : ILightSampler, E : IEnv
             }
         }
 
-        throughput *= bsdf.weight;
+        float3 bounceWeight = bsdf.weight;
+        bounceStudio(bounceWeight, float(bsdf.lobe), bsdf.direction, normal, float(result.depth)); // Mosaic Studio's bounce stage
+        throughput *= max(bounceWeight, float3(0.0));
         // A pane must sample its Fresnel reflection, including a clear centre texel with alpha zero: alpha controls
         // the colour absorption, not the existence of the dielectric interface. Only the selected straight-through
         // lobe is a free continuation. Counting that lobe as a scattering event exhausted the bounce budget inside
@@ -1091,6 +1177,8 @@ PathTraceResult tracePathWithField<T : ISceneTracer, L : ILightSampler, E : IEnv
         if (result.depth >= options.minRussianDepth) {
             float survival = clamp(pathMaxComponent(throughput),
                 options.russianMinProbability, 0.95);
+            rouletteStudio(survival, float(result.depth), throughput); // Mosaic Studio's roulette stage
+            survival = clamp(survival, 1.0e-3, 1.0);
             if (rand01(seed) >= survival) {
                 result.flags |= PATH_TRACE_FLAG_RUSSIAN_ROULETTE;
                 break;
@@ -1178,6 +1266,8 @@ PathTraceResult tracePathWithField<T : ISceneTracer, L : ILightSampler, E : IEnv
             weight.g > 0.0 ? radianceSuffix.g / weight.g : 0.0,
             weight.b > 0.0 ? radianceSuffix.b / weight.b : 0.0);
     }
+    pathOutputStudio(result.radiance, float(result.depth), float(result.surfaceHits)); // Mosaic Studio's path output stage
+    result.radiance = max(result.radiance, float3(0.0));
     float3 radianceBeforeClamp = result.radiance;
     result.radiance = clampRadiance(result.radiance, options.maxRadiance);
     if (wantDenoiserSignals)
