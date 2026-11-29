@@ -159,6 +159,10 @@ public final class MosaicSlang {
             int line = Integer.parseInt(m.group(2));
             MosaicCodegen.Span s = gen.at(line);
             String msg = m.group(1).trim();
+            // slangc puts the specific text under the caret ("undefined identifier 'x'."): prefer it to the short title
+            int end = log.indexOf("--'", m.end());
+            Matcher caret = Pattern.compile("(?m)^\\s*\\|\\s*\\^+\\s*(.+)$").matcher(log.substring(m.end(), end < 0 ? log.length() : end));
+            if (caret.find() && !caret.group(1).isBlank()) msg = caret.group(1).trim().replaceAll("\\.$", "");
             if (s == null) out.add(new MosaicShaderCheck.Error(line, msg, null, null, 0));
             else out.add(new MosaicShaderCheck.Error(line, msg, s.node(), s.function(),
                 s.function() != null && line >= s.bodyFirst() ? line - s.bodyFirst() + 1 : 0));

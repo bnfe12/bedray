@@ -190,7 +190,10 @@ public record MosaicFunction(String name, String label, String category, String 
 
     /** Reads a definition: the {@code signature} text form (or {@code inputs}/{@code output}) plus the code. */
     public static MosaicFunction fromJson(JsonObject o) {
-        String glsl = str(o, "glsl");
+        // Slang is the code; a definition that carries only Slang gets its legacy GLSL derived from it
+        String slangBody = opt(o, "slang");
+        String glsl = o.has("glsl") && o.get("glsl").isJsonPrimitive() && !o.get("glsl").getAsString().isBlank() ? str(o, "glsl")
+            : slangBody != null && !slangBody.isBlank() ? MosaicSlang.toGlsl(slangBody) : str(o, "glsl");
         MosaicFunction f;
         if (o.has("signature")) {
             f = parseSignature(str(o, "signature"), glsl);
