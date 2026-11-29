@@ -603,7 +603,7 @@ final class GpuPreview implements AutoCloseable {
         byte[] cached = GBUFFER_SPIRV.get(source);
         if (cached != null) return cached;
         MosaicShaderCheck.Result r = source.contains("[[vk::binding")
-            ? io.github.andrexarlay.vulkancompat.shaderhost.mosaic.MosaicSlang.compile(new MosaicCodegen.Generated(source, List.of(), null), PreviewCompiler.slangc())
+            ? PreviewCompiler.cachedSlang(new MosaicCodegen.Generated(source, List.of(), null), PreviewCompiler.slangc())
             : MosaicShaderCheck.compile(new MosaicCodegen.Generated(source, List.of(), null));
         if (!r.ok()) throw new IllegalStateException("preview world shader: " + r.errors());
         if (GBUFFER_SPIRV.size() > 16) GBUFFER_SPIRV.clear();

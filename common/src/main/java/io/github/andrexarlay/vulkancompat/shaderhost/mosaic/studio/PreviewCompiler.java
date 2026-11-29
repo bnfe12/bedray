@@ -52,7 +52,7 @@ final class PreviewCompiler {
         boolean isSlang = gen.source().contains("[[vk::binding");
         if (isSlang) {
             Path s = slangc();
-            if (s != null) return MosaicSlang.compile(gen, s);
+            if (s != null) return cachedSlang(gen, s);
         }
         if (isSlang) return new MosaicShaderCheck.Result(false, 0, 0,
             List.of(new MosaicShaderCheck.Error(0, "slangc not found (Settings > Compiler)", null, null, 0)), "");
@@ -60,6 +60,50 @@ final class PreviewCompiler {
     }
 
     static MosaicShaderCheck.Result compile(MosaicGraph g, MosaicCodegen.Options o) { return compile(generate(g, o)); }
+
+    /** SPIR-V on disk by the hash of the source and the compiler: the second start (and undo, reopening) skips slangc. */
+    static Path cacheDir() { return StudioSettings.file().resolveSibling("studio").resolve("spirv-cache"); }
+
+    static MosaicShaderCheck.Result cachedSlang(MosaicCodegen.Generated gen, Path slangc) {
+        Path file = null;
+        try {
+            java.security.MessageDigest md = java.security.MessageDigest.getInstance("SHA-256");
+            md.update(gen.source().getBytes(java.nio.charset.StandardCharsets.UTF_8));
+            md.update(("|" + slangc + "|" + java.nio.file.Files.getLastModifiedTime(slangc).toMillis() + "|O3").getBytes(java.nio.charset.StandardCharsets.UTF_8));
+            file = cacheDir().resolve(java.util.HexFormat.of().formatHex(md.digest()).substring(0, 40) + ".spv");
+            if (java.nio.file.Files.isRegularFile(file)) {
+                byte[] spv = java.nio.file.Files.readAllBytes(file);
+                return new MosaicShaderCheck.Result(true, spv.length, 0, List.of(), "cached", spv);
+            }
+        } catch (Exception ignored) {
+            file = null; // no cache: compile
+        }
+        MosaicShaderCheck.Result r = MosaicSlang.compile(gen, slangc);
+        if (r.ok() && file != null && r.spirv() != null) try {
+            java.nio.file.Files.createDirectories(file.getParent());
+            Path tmp = file.resolveSibling(file.getFileName() + "." + ProcessHandle.current().pid() + ".tmp");
+            java.nio.file.Files.write(tmp, r.spirv());
+            java.nio.file.Files.move(tmp, file, java.nio.file.StandardCopyOption.REPLACE_EXISTING);
+            trim();
+        } catch (Exception ignored) {
+            // a cache that cannot be written only costs time
+        }
+        return r;
+    }
+
+    private static long trimmedAt;
+
+    /** Keeps the cache under 2000 files: the oldest go first (at most once a minute). */
+    private static void trim() {
+        if (System.currentTimeMillis() - trimmedAt < 60_000) return;
+        trimmedAt = System.currentTimeMillis();
+        try (var files = java.nio.file.Files.list(cacheDir())) {
+            List<Path> all = files.filter(p -> p.toString().endsWith(".spv")).sorted(java.util.Comparator.comparingLong(p -> p.toFile().lastModified())).toList();
+            for (int i = 0; i < all.size() - 2000; i++) java.nio.file.Files.deleteIfExists(all.get(i));
+        } catch (Exception ignored) {
+            // the next trim tries again
+        }
+    }
 
     /** Every pass of a multi-pass graph at once (slangc runs as separate processes, so they compile in parallel). */
     static List<MosaicShaderCheck.Result> compileAll(List<MosaicGraph> passes, MosaicCodegen.Options o) {
