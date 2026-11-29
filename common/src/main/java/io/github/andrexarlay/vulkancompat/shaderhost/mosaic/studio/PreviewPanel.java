@@ -1085,11 +1085,13 @@ final class PreviewPanel extends Panels.Listening {
                 }
                 if (!materialWorld && c == null && model.generated != null && !model.compiling) {
                     SwingUtilities.invokeLater(model::compileNow); // a graph opened without edits has not been compiled yet
+                    if (shown == null) shown = plainFrame(input, wv);
                     show(shown, "Compiling...");
                     Thread.sleep(250);
                     continue;
                 }
                 if (!materialWorld && (c == null || !c.ok() || c.spirv() == null)) {
+                    if (shown == null && model.compiling) shown = plainFrame(input, wv); // the world without the graph until it compiles
                     show(shown, model.compiling ? "Compiling..." : "The graph does not compile: see Problems");
                     Thread.sleep(250);
                     continue;
@@ -1249,6 +1251,29 @@ final class PreviewPanel extends Panels.Listening {
 
     /** The last frame any preview drew (File > This project > Use the preview frame as the project picture, thumbnails). */
     static volatile BufferedImage lastFrame;
+
+    /** The world as the game draws it before the graph (pass-through), for the first compile; null when there is no GPU yet. */
+    private BufferedImage plainFrame(BufferedImage input, PreviewWorld.View wv) {
+        try {
+            synchronized (PreviewPanel.class) {
+                if (gpu == null && gpuError == null) {
+                    try {
+                        gpu = GpuPreview.create();
+                    } catch (Throwable t) {
+                        gpuError = "No GPU preview: " + t.getMessage();
+                    }
+                }
+            }
+            var pass = passThrough();
+            if (gpu == null || pass == null || wv == null && input == null) return null;
+            int[] wh = renderSize();
+            gpu.worldWidth = wh[0];
+            gpu.worldHeight = wh[1];
+            return gpu.runChain(pass, input, 0f, frame++, extras(), wv);
+        } catch (Throwable t) {
+            return null;
+        }
+    }
 
     private void show(BufferedImage img, String msg) {
         if (img != null) lastFrame = img;

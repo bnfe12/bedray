@@ -376,7 +376,7 @@ public final class MosaicTemplates {
 
     public static List<Template> all() { return List.copyOf(ALL); }
 
-    /** A long chain laid out in two rows (left to right, then back), so a fitted view stays readable. */
+    /** A long chain laid out in rows that all read left to right (like text, the output last on the right), so a fitted view stays readable. */
     static String zigzag(String json) {
         JsonObject root = com.google.gson.JsonParser.parseString(json).getAsJsonObject();
         JsonArray nodes = root.getAsJsonArray("nodes");
@@ -386,7 +386,7 @@ public final class MosaicTemplates {
             String type = n.get("type").getAsString();
             if (type.equals("mosaic.uv")) { n.addProperty("x", 0); n.addProperty("y", 150); continue; }
             int row = k / perRow, col = k % perRow;
-            n.addProperty("x", (row % 2 == 0 ? col : perRow - 1 - col) * 220);
+            n.addProperty("x", (col + (row > 0 ? 1 : 0)) * 220); // later rows start right of the shared uv node
             n.addProperty("y", row * 300);
             k++;
         }

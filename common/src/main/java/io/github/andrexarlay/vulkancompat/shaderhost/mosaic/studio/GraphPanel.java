@@ -39,6 +39,8 @@ final class GraphPanel extends JComponent {
     double panX = 60, panY = 60, zoom = 1;
     Point mouseScreen = new Point(200, 200);
     private boolean fitted, sizeChecked;
+    /** The view is still the automatic fit (no pan or zoom by hand): resizing the area fits it again. */
+    private boolean autoFit;
 
     // gestures
     private MosaicDocument.ENode dragNode;
@@ -164,7 +166,8 @@ final class GraphPanel extends JComponent {
             int lastW = -1, lastH = -1;
             @Override public void componentResized(java.awt.event.ComponentEvent e) {
                 int w = getWidth(), h = getHeight();
-                if (lastW > 0 && w > 0 && fitted) {
+                if (lastW > 0 && w > 0 && fitted && autoFit) fitReadable();
+                else if (lastW > 0 && w > 0 && fitted) {
                     panX += (w - lastW) / 2.0;
                     panY += (h - lastH) / 2.0;
                     if (!anyNodeVisible()) fitReadable();
@@ -187,6 +190,7 @@ final class GraphPanel extends JComponent {
     /** The view was restored from project metadata: do not auto-fit on the first paint. */
     void markFitted() {
         fitted = true;
+        autoFit = false;
         sizeChecked = false; // look again at the restored view on the next paint
     }
 
@@ -740,6 +744,7 @@ final class GraphPanel extends JComponent {
             return;
         }
         if (panning) {
+            autoFit = false;
             panX = panStartX + e.getX() - pressScreen.x;
             panY = panStartY + e.getY() - pressScreen.y;
         } else if (dragNode != null) {
@@ -841,6 +846,7 @@ final class GraphPanel extends JComponent {
     }
 
     private void wheel(MouseWheelEvent e) {
+        autoFit = false;
         double amount = e.getPreciseWheelRotation() * (settings.invertWheel ? -1 : 1);
         boolean zoomGesture = settings.wheel == StudioSettings.WheelMode.ZOOM ? !e.isShiftDown() : e.isControlDown();
         if (zoomGesture) {
@@ -889,6 +895,7 @@ final class GraphPanel extends JComponent {
     }
 
     void zoomAt(Point screen, double factor) {
+        autoFit = false;
         Point w = toWorld(screen);
         zoom = Math.clamp(zoom * factor, 0.08, 3.0);
         panX = screen.x - w.x * zoom;
@@ -899,6 +906,7 @@ final class GraphPanel extends JComponent {
     void zoomBy(double factor) { zoomAt(new Point(getWidth() / 2, getHeight() / 2), factor); }
 
     void pan(int dx, int dy) {
+        autoFit = false;
         panX += dx;
         panY += dy;
         repaint();
@@ -923,11 +931,13 @@ final class GraphPanel extends JComponent {
         zoom = Math.clamp(Math.min((getWidth() - 80.0) / Math.max(1, maxX - minX), (getHeight() - 80.0) / Math.max(1, maxY - minY)), 0.08, 1.4);
         panX = (getWidth() - (maxX - minX) * zoom) / 2 - minX * zoom;
         panY = (getHeight() - (maxY - minY) * zoom) / 2 - minY * zoom;
+        autoFit = true;
         repaint();
     }
 
     void center(MosaicDocument.ENode n) {
         if (n == null) return;
+        autoFit = false;
         panX = getWidth() / 2.0 - (n.x + W() / 2.0) * zoom;
         panY = getHeight() / 2.0 - (n.y + height(n) / 2.0) * zoom;
         repaint();
