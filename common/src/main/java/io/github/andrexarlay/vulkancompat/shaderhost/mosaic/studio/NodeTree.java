@@ -158,7 +158,7 @@ final class NodeTree extends JList<Object> {
             c.setBackground(sel ? SELECT.darker().darker() : PANEL);
             c.setOpaque(true);
             if (v instanceof Group g) {
-                c.setText(g.name() + "   " + g.count());
+                c.setText(I18n.node(g.name()) + "   " + g.count());
                 c.setFont(UI_B.deriveFont(UI_S.getSize2D()));
                 c.setForeground(TEXT);
                 c.setIcon(new Icon() {

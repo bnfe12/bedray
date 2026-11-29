@@ -41,6 +41,8 @@ final class I18n {
     }
 
     private static volatile Map<String, String> dict = Map.of();
+    /** UPPER-CASE headings (the code upper-cases them before they show): the same entries, keyed in upper case. */
+    private static volatile Map<String, String> upper = Map.of();
     private static volatile Set<String> nodeNames = Set.of();
     private static volatile Lang current = Lang.EN;
     private static final String ORIGINAL = "mosaic.i18n.text", ORIGINAL_TIP = "mosaic.i18n.tip", HOOKED = "mosaic.i18n.hooked";
@@ -67,6 +69,9 @@ final class I18n {
             }
         }
         dict = d;
+        Map<String, String> u = new HashMap<>();
+        for (var e : d.entrySet()) u.putIfAbsent(e.getKey().toUpperCase(java.util.Locale.ROOT), e.getValue().toUpperCase(java.util.Locale.ROOT));
+        upper = u;
         Set<String> names = new HashSet<>();
         try {
             for (var e : io.github.andrexarlay.vulkancompat.shaderhost.mosaic.MosaicCatalog.all()) {
@@ -107,6 +112,10 @@ final class I18n {
                 if (t != null) return t + end;
             }
         if (s.startsWith("<html>")) return html(s);
+        if (s.length() > 2 && s.equals(s.toUpperCase(java.util.Locale.ROOT))) {
+            t = upper.get(s);
+            if (t != null) return t;
+        }
         return s;
     }
 

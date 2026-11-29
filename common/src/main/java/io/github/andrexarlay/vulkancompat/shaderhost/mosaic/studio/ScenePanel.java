@@ -81,12 +81,12 @@ final class ScenePanel extends Panels.Listening {
                     int depth = ((DefaultMutableTreeNode) v).getLevel();
                     int avail = Math.max(60, t.getVisibleRect().width - depth * 20 - 34);
                     FontMetrics fb = l.getFontMetrics(UI_B), fs = l.getFontMetrics(UI_S);
-                    String head = StartScreen.fit(r.title(), fb, avail - fb.stringWidth(dot));
-                    String role = r.role().isEmpty() || !StudioUi.settings.showHints ? "" : StartScreen.fit(r.role(), fs, avail);
+                    String head = StartScreen.fit(I18n.node(r.title()), fb, avail - fb.stringWidth(dot)); // translated before it is cut to fit
+                    String role = r.role().isEmpty() || !StudioUi.settings.showHints ? "" : StartScreen.fit(I18n.tip(r.role()), fs, avail);
                     l.setText("<html><span style='color:" + hex(muted ? FAINT : r.color()) + "'>" + dot + "</span>"
                         + "<b>" + esc(head) + "</b>" + (role.isEmpty() ? "" : "<br><span style='color:" + hex(FAINT) + "; font-size:smaller'>"
                         + esc(role) + "</span>") + "</html>");
-                    l.setToolTipText(r.role().isEmpty() ? null : "<html><div style='width:320px'>" + esc(r.role()) + "</div></html>");
+                    l.setToolTipText(r.role().isEmpty() ? null : "<html><div style='width:320px'>" + esc(I18n.tip(r.role())) + "</div></html>");
                     l.setForeground(muted ? FAINT : TEXT);
                 } else {
                     l.setText(String.valueOf(u));
