@@ -653,21 +653,22 @@ final class StartScreen extends JFrame {
             int tx = x + 14, ty = y + CH + 22;
             g.setFont(UI_B);
             g.setColor(TEXT);
-            g.drawString(fit(title, g.getFontMetrics(), w - 28), tx, ty);
+            g.drawString(fit(I18n.ui(title), g.getFontMetrics(), w - 28), tx, ty);
             g.setFont(UI_S);
             g.setColor(faintText ? FAINT : MUTED);
             FontMetrics fm = g.getFontMetrics();
-            List<String> lines = wrap(text, fm, w - 28, 2);
+            List<String> lines = wrap(I18n.ui(text), fm, w - 28, 2);
             for (int i = 0; i < lines.size(); i++) g.drawString(lines.get(i), tx, ty + 20 + i * (fm.getHeight()));
             // chips
             int cx = tx, cy = y + h - 26;
             g.setFont(UI_S.deriveFont(UI_S.getSize2D() - 0.5f));
             fm = g.getFontMetrics();
-            for (String c : chips) {
-                if (c.isEmpty()) continue;
+            for (String c0 : chips) {
+                if (c0.isEmpty()) continue;
+                String c = I18n.ui(c0);
                 int cw = fm.stringWidth(c) + 14;
                 if (cx + cw > x + w - 10) break;
-                boolean gh = c.equals("GitHub");
+                boolean gh = c0.equals("GitHub");
                 g.setColor(gh ? StudioWidgets.mix(PANEL, new Color(0x8B6FD8), 0.35) : PANEL2);
                 g.fill(new RoundRectangle2D.Double(cx, cy, cw, 18, 9, 9));
                 g.setColor(gh ? new Color(0xD8CCFF) : MUTED);
@@ -781,10 +782,10 @@ final class StartScreen extends JFrame {
             g.setFont(UI_B);
             g.setColor(TEXT);
             FontMetrics fm = g.getFontMetrics();
-            g.drawString(fit(title, fm, w - tx - 10), tx, h / 2 - 3);
+            g.drawString(fit(I18n.ui(title), fm, w - tx - 10), tx, h / 2 - 3);
             g.setFont(UI_S);
             g.setColor(MUTED);
-            g.drawString(fit(text, g.getFontMetrics(), w - tx - 10), tx, h / 2 + 15);
+            g.drawString(fit(I18n.ui(text), g.getFontMetrics(), w - tx - 10), tx, h / 2 + 15);
             g.dispose();
         }
     }
@@ -894,7 +895,7 @@ final class StartScreen extends JFrame {
             icon(g, icon, 22, getHeight() / 2);
             g.setFont(selected ? UI_B : UI);
             g.setColor(selected ? TEXT : MUTED);
-            g.drawString(text, 44, getHeight() / 2 + g.getFontMetrics().getAscent() / 2 - 2);
+            g.drawString(I18n.ui(text), 44, getHeight() / 2 + g.getFontMetrics().getAscent() / 2 - 2);
             g.dispose();
         }
     }
@@ -945,7 +946,8 @@ final class StartScreen extends JFrame {
             g.setFont(UI_S);
             g.setColor(on ? TEXT : MUTED);
             FontMetrics fm = g.getFontMetrics();
-            g.drawString(text, (getWidth() - fm.stringWidth(text)) / 2, getHeight() / 2 + fm.getAscent() / 2 - 2);
+            String shownText = I18n.ui(text);
+            g.drawString(shownText, (getWidth() - fm.stringWidth(shownText)) / 2, getHeight() / 2 + fm.getAscent() / 2 - 2);
             g.dispose();
         }
     }
@@ -971,11 +973,11 @@ final class StartScreen extends JFrame {
             g.fillRoundRect(14, 16, 4, 18, 4, 4);
             g.setFont(UI_B);
             g.setColor(TEXT);
-            g.drawString(title, 26, 30);
+            g.drawString(I18n.ui(title), 26, 30);
             g.setFont(UI_S);
             g.setColor(MUTED);
             FontMetrics fm = g.getFontMetrics();
-            List<String> lines = wrap(text, fm, getWidth() - 40, 4);
+            List<String> lines = wrap(I18n.ui(text), fm, getWidth() - 40, 4);
             for (int i = 0; i < lines.size(); i++) g.drawString(lines.get(i), 26, 54 + i * fm.getHeight());
             g.dispose();
         }
@@ -1001,7 +1003,7 @@ final class StartScreen extends JFrame {
             g.setColor(FAINT);
             g.setFont(getFont());
             Insets in = getInsets();
-            g.drawString(hint, in.left, (getHeight() + g.getFontMetrics().getAscent()) / 2 - 2);
+            g.drawString(I18n.ui(hint), in.left, (getHeight() + g.getFontMetrics().getAscent()) / 2 - 2);
             g.dispose();
         }
     }
@@ -1208,10 +1210,10 @@ final class StartScreen extends JFrame {
                 g.setClip(clip);
                 g.setFont(UI_B);
                 g.setColor(TEXT);
-                g.drawString(fit(t.name(), g.getFontMetrics(), getWidth() - 132), 120, 30);
+                g.drawString(fit(I18n.node(t.name()), g.getFontMetrics(), getWidth() - 132), 120, 30);
                 g.setFont(UI_S);
                 g.setColor(sel ? TEXT : FAINT);
-                g.drawString(t.category(), 120, 50);
+                g.drawString(I18n.ui(t.category()), 120, 50);
                 g.dispose();
             }
         });

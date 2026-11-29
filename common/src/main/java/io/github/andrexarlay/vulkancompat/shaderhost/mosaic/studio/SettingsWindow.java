@@ -40,6 +40,7 @@ final class SettingsWindow extends Dock.StudioWindow {
         apply = new Timer(160, e -> {
             app.restyle(draft.copy());
             app.settings().save();
+            I18n.refreshAll(); // the language and its switches apply at once
         });
         apply.setRepeats(false);
         Rectangle scr = GraphicsEnvironment.getLocalGraphicsEnvironment().getMaximumWindowBounds();
@@ -333,6 +334,15 @@ final class SettingsWindow extends Dock.StudioWindow {
     }
 
     private void look(Form f) {
+        f.section("Language");
+        I18n.Lang cur = I18n.Lang.EN;
+        for (I18n.Lang l : I18n.Lang.values()) if (l.code.equals(draft.language)) cur = l;
+        f.row("Language", "The studio's language; what it translates is below (like Blender's Translation)",
+            combo(I18n.Lang.values(), cur, v -> draft.language = v.code));
+        f.wide(check("Translate the interface: labels, buttons, menus, panels", draft.translateInterface, v -> draft.translateInterface = v));
+        f.wide(check("Translate tooltips", draft.translateTooltips, v -> draft.translateTooltips = v));
+        f.wide(check("Translate node names: nodes, categories, templates", draft.translateNodes, v -> draft.translateNodes = v));
+        f.wide(check("Translate messages: status line, problems", draft.translateMessages, v -> draft.translateMessages = v));
         f.section("Appearance");
         f.row("Theme", "Colours of the whole studio; OLED black turns pixels off", combo(StudioSettings.Theme.values(), draft.theme, v -> draft.theme = v));
         f.row("Accent", "Selection, focus and highlights", combo(StudioSettings.Accent.values(), draft.accent, v -> draft.accent = v));

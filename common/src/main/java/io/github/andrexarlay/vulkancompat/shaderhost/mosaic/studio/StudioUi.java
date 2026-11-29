@@ -35,9 +35,11 @@ final class StudioUi {
         BUTTON = t.light ? new Color(0xE2E7F0) : PANEL2.brighter();
         HEADER = t.light ? new Color(0xE6EAF1) : new Color(Math.max(0, t.panel2 - 0x030303));
         float f = settings.fontPercent / 100f;
-        UI = new Font("Segoe UI", Font.PLAIN, Math.round(13 * f));
-        UI_B = new Font("Segoe UI", Font.BOLD, Math.round(13 * f));
-        UI_S = new Font("Segoe UI", Font.PLAIN, Math.round(11.5f * f));
+        I18n.load();
+        String face = I18n.fontFace("Segoe UI"); // Chinese needs a face with its glyphs
+        UI = new Font(face, Font.PLAIN, Math.round(13 * f));
+        UI_B = new Font(face, Font.BOLD, Math.round(13 * f));
+        UI_S = new Font(face, Font.PLAIN, Math.round(11.5f * f));
         MONO = new Font("Consolas", Font.PLAIN, Math.round(12 * f));
         UIManager.put("ToolTip.background", PANEL2);
         UIManager.put("ToolTip.foreground", TEXT);

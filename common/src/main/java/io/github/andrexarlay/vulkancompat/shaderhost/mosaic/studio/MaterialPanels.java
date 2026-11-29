@@ -516,7 +516,7 @@ final class MaterialPanels {
             if (b == null || base == null) {
                 g.setColor(FAINT);
                 g.setFont(UI);
-                String t = model.bakeError != null && model.materialDoc() ? model.bakeError : "No material open";
+                String t = model.bakeError != null && model.materialDoc() ? model.bakeError : I18n.ui("No material open");
                 g.drawString(t, Math.max(8, (w - g.getFontMetrics().stringWidth(t)) / 2), h / 2);
                 return;
             }
@@ -622,7 +622,7 @@ final class MaterialPanels {
             g.setFont(UI);
             g.setColor(state.startsWith("failed") ? WARN : MUTED);
             FontMetrics fm = g.getFontMetrics();
-            String fit = StudioWidgets.Segmented.fit(t, fm, w - 20);
+            String fit = StudioWidgets.Segmented.fit(I18n.ui(t), fm, w - 20);
             g.drawString(fit, Math.max(10, (w - fm.stringWidth(fit)) / 2), h / 2);
             if (state.startsWith("working")) SwingUtilities.invokeLater(() -> {
                 try {

@@ -161,7 +161,7 @@ final class DocTabs extends JComponent {
                 t.kind == StudioModel.Workspace.MATERIALS ? new Color(0xD08A4A) : new Color(0x5AA0E0));
             icon.paintIcon(this, g, r.x + 9, r.y + (r.height - 14) / 2);
             g.setColor(active ? TEXT : MUTED);
-            String shown = StudioWidgets.Segmented.fit(title, fm, r.width - 14 - 14 - 6 - 22);
+            String shown = StudioWidgets.Segmented.fit(I18n.ui(title), fm, r.width - 14 - 14 - 6 - 22);
             g.drawString(shown, r.x + 28, r.y + (r.height + fm.getAscent() - fm.getDescent()) / 2);
             Rectangle c = new Rectangle(r.x + r.width - 20, r.y + (r.height - 14) / 2, 14, 14);
             closes.add(c);

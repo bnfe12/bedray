@@ -331,7 +331,7 @@ final class PreviewPanel extends Panels.Listening {
                     g.setFont(UI);
                     g.setColor(img == null ? MUTED : new Color(0, 0, 0, 170));
                     FontMetrics fm = g.getFontMetrics();
-                    String t = StudioWidgets.Segmented.fit(message, fm, getWidth() - 20);
+                    String t = StudioWidgets.Segmented.fit(I18n.ui(message), fm, getWidth() - 20);
                     if (img != null) g.fillRoundRect(8, getHeight() - 30, fm.stringWidth(t) + 16, 22, 8, 8);
                     g.setColor(img == null ? MUTED : Color.WHITE);
                     g.drawString(t, img == null ? Math.max(10, (getWidth() - fm.stringWidth(t)) / 2) : 16, img == null ? getHeight() / 2 : getHeight() - 14);
@@ -477,7 +477,8 @@ final class PreviewPanel extends Panels.Listening {
 
     private void redraw() { view.repaint(); }
 
-    private static void badge(Graphics2D g, String t, int x, int y) {
+    private static void badge(Graphics2D g, String t0, int x, int y) {
+        String t = I18n.ui(t0);
         FontMetrics fm = g.getFontMetrics();
         g.setColor(new Color(0, 0, 0, 170));
         g.fillRoundRect(x, y, fm.stringWidth(t) + 12, fm.getHeight() + 4, 8, 8);

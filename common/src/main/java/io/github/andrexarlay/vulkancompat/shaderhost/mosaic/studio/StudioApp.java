@@ -1602,6 +1602,7 @@ final class StudioApp {
         UIManager.setLookAndFeel(UIManager.getCrossPlatformLookAndFeelClassName());
         StudioSettings s = StudioSettings.load();
         StudioUi.apply(s);
+        I18n.install(); // every window's texts in the chosen language
         if (args.length == 0 && s.showStartScreen && !embedded() && System.getProperty("mosaic.selfshot") == null) {
             SwingUtilities.invokeLater(() -> new StartScreen(graph -> {
                 try {

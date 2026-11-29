@@ -589,7 +589,11 @@ final class GraphPanel extends JComponent {
         g.setFont(UI.deriveFont(UI.getSize2D() - 0.5f));
         java.awt.FontMetrics fm = g.getFontMetrics();
         int h = 24, pad = 9, total = 6;
-        for (String[] it : items) total += fm.stringWidth(it[0]) + pad * 2;
+        for (String[] it : items) {
+            it[0] = I18n.ui(it[0]);
+            it[1] = I18n.tip(it[1]);
+            total += fm.stringWidth(it[0]) + pad * 2;
+        }
         int cx = (int) Math.round((minX + maxX) / 2.0 * zoom + panX);
         int x = Math.clamp(cx - total / 2, 4, Math.max(4, getWidth() - total - 4));
         int y = Math.clamp((int) Math.round(minY * zoom + panY) - h - 10, 4, Math.max(4, getHeight() - h - 4));
@@ -1378,7 +1382,7 @@ final class GraphPanel extends JComponent {
         if (model.doc.nodes.isEmpty()) {
             g0.setColor(MUTED);
             g0.setFont(UI.deriveFont(UI.getSize2D() + 3));
-            String t = "Empty graph: Space / double-click adds a node, Ctrl+N starts from a template";
+            String t = I18n.ui("Empty graph: Space / double-click adds a node, Ctrl+N starts from a template");
             g0.drawString(t, (getWidth() - g0.getFontMetrics().stringWidth(t)) / 2, getHeight() / 2);
         }
         if (isFocusOwner() && settings.keyboardHints) {
@@ -1415,7 +1419,7 @@ final class GraphPanel extends JComponent {
         g.draw(new RoundRectangle2D.Double(f.x, f.y, f.w, f.h, 14, 14));
         g.setFont(UI_B);
         g.setColor(Color.WHITE);
-        g.drawString(clip(g, f.title == null || f.title.isEmpty() ? "(untitled)" : f.title, f.w - 16), f.x + 10, f.y + 18);
+        g.drawString(clip(g, f.title == null || f.title.isEmpty() ? I18n.ui("(untitled)") : f.title, f.w - 16), f.x + 10, f.y + 18);
         g.setColor(new Color(c.getRed(), c.getGreen(), c.getBlue(), 160));
         g.fillPolygon(new int[] {f.x + f.w - 2, f.x + f.w - 2, f.x + f.w - 12}, new int[] {f.y + f.h - 12, f.y + f.h - 2, f.y + f.h - 2}, 3);
     }
@@ -1616,7 +1620,7 @@ final class GraphPanel extends JComponent {
         Point in = inputs(n).isEmpty() ? new Point(n.x, out.y) : inSocket(n, 0);
         g.drawLine(in.x, in.y, out.x, out.y);
         g.setFont(UI_S);
-        g.drawString("muted", n.x + 6, n.y + height(n) + 13);
+        g.drawString(I18n.ui("muted"), n.x + 6, n.y + height(n) + 13);
         g.setStroke(s);
     }
 
@@ -1659,7 +1663,7 @@ final class GraphPanel extends JComponent {
         gi.dispose();
         g.setFont(UI_B);
         g.setColor(Color.WHITE);
-        String title = label(n);
+        String title = n.label != null && !n.label.isEmpty() ? label(n) : I18n.node(label(n)); // a name of your own stays as written
         g.drawString(clip(g, title, w - 32), n.x + 26, n.y + 16);
         g.setFont(UI_S);
         List<String> ins = inputs(n), outs = outputs(n);

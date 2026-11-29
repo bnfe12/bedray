@@ -137,6 +137,10 @@ public final class StudioSettings {
     }
 
     public PreviewShaders previewShaders = PreviewShaders.SLANG;
+
+    /** The studio's language (en, ru, zh, es) and what it translates, like Blender's Translation preferences. */
+    public String language = "en";
+    public boolean translateInterface = true, translateTooltips = true, translateNodes = true, translateMessages = true;
     /** Action id -> key strokes (Swing syntax, e.g. "ctrl shift Z"); missing actions keep their defaults. */
     public java.util.Map<String, java.util.List<String>> keys = new java.util.LinkedHashMap<>();
     /** Command that starts Minecraft with Bedray (for example a Prism Launcher --launch call); empty = ask. */
@@ -326,6 +330,7 @@ public final class StudioSettings {
         if (wheel == null) wheel = WheelMode.ZOOM;
         if (slangCompiler == null) slangCompiler = SlangCompiler.STUDIO;
         if (previewShaders == null) previewShaders = PreviewShaders.SLANG;
+        if (language == null || language.isBlank()) language = "en";
         if (openTabs == null) openTabs = new java.util.ArrayList<>();
         if (agent == null) agent = new Agent();
         zoomSpeed = Math.clamp(zoomSpeed, 3, 40);

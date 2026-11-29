@@ -487,7 +487,7 @@ final class StudioChooser {
             g.setFont(UI_S);
             g.setColor(FAINT);
             if (img == null) {
-                g.drawString("Pick a picture to see it", 16, 28);
+                g.drawString(I18n.ui("Pick a picture to see it"), 16, 28);
                 return;
             }
             int pad = 14, w = getWidth() - pad * 2;

@@ -172,7 +172,7 @@ final class Panels {
                 g2.setRenderingHint(RenderingHints.KEY_TEXT_ANTIALIASING, RenderingHints.VALUE_TEXT_ANTIALIAS_ON);
                 g2.setFont(UI_S);
                 g2.setColor(FAINT);
-                String s = model.analysis != null && model.analysis.ok() ? "No problems" : "";
+                String s = model.analysis != null && model.analysis.ok() ? I18n.ui("No problems") : "";
                 g2.drawString(s, 10, 18);
                 g2.dispose();
             }
@@ -579,7 +579,7 @@ final class Panels {
                 for (String para : paragraphs) {
                     g.setColor(head ? TEXT : MUTED);
                     head = false;
-                    for (String line : StudioWidgets.wrapLines(para, fm, maxW)) {
+                    for (String line : StudioWidgets.wrapLines(I18n.ui(para), fm, maxW)) {
                         g.drawString(line, 16, y);
                         y += fm.getHeight();
                     }
@@ -626,7 +626,8 @@ final class Panels {
             g.drawImage(img, x + r.x, y + r.y, r.width, r.height, null);
         }
 
-        static void caption(Graphics2D g, String t, int x, int y) {
+        static void caption(Graphics2D g, String t0, int x, int y) {
+            String t = I18n.ui(t0);
             g.setFont(UI_S);
             g.setColor(new Color(0, 0, 0, 150));
             g.fillRoundRect(x - 4, y - 13, g.getFontMetrics().stringWidth(t) + 8, 18, 6, 6);

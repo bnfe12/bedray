@@ -286,7 +286,7 @@ final class StudioWidgets {
             g.setColor(TEXT);
             g.setFont(getFont());
             FontMetrics fm = g.getFontMetrics();
-            g.drawString(Segmented.fit(text, fm, getWidth() - 40), 26, (getHeight() - 3 + fm.getAscent() - fm.getDescent()) / 2);
+            g.drawString(Segmented.fit(I18n.ui(text), fm, getWidth() - 40), 26, (getHeight() - 3 + fm.getAscent() - fm.getDescent()) / 2);
             g.dispose();
         }
     }
@@ -443,7 +443,7 @@ final class StudioWidgets {
         private int fullWidth() {
             FontMetrics fm = getFontMetrics(getFont());
             int w = 2;
-            for (Item<T> it : items) w += 12 + (it.icon() != null ? it.icon().getIconWidth() + 5 : 0) + fm.stringWidth(it.label()) + 12;
+            for (Item<T> it : items) w += 12 + (it.icon() != null ? it.icon().getIconWidth() + 5 : 0) + fm.stringWidth(I18n.ui(it.label())) + 12;
             return w;
         }
 
@@ -469,7 +469,7 @@ final class StudioWidgets {
             int natural = fullWidth() - 2;
             for (int i = 0; i < items.size(); i++) {
                 Item<T> it = items.get(i);
-                int nat = 24 + (it.icon() != null ? it.icon().getIconWidth() + 5 : 0) + fm.stringWidth(it.label());
+                int nat = 24 + (it.icon() != null ? it.icon().getIconWidth() + 5 : 0) + fm.stringWidth(I18n.ui(it.label()));
                 widths[i] = compact ? (int) Math.round(each) : (int) Math.round(nat + (getWidth() - 2 - natural) / (double) items.size());
             }
             g.setColor(CODE_BG);
@@ -497,7 +497,7 @@ final class StudioWidgets {
                     g.fillRoundRect(x + 1, 2, w - 2, h - 2, 8, 8);
                 }
                 boolean text = !compact || it.icon() == null; // no icon: the label stays, even when narrow
-                String label = text && compact ? fit(it.label(), fm, w - 6) : it.label();
+                String label = text && compact ? fit(I18n.ui(it.label()), fm, w - 6) : I18n.ui(it.label());
                 int content = (it.icon() != null ? it.icon().getIconWidth() : 0) + (text ? (it.icon() != null ? 5 : 0) + fm.stringWidth(label) : 0);
                 int cx = x + (w - content) / 2;
                 if (it.icon() != null) {
@@ -861,7 +861,8 @@ final class StudioWidgets {
     }
 
     /** The empty state of a list or view: a title and a wrapped explanation, centred. */
-    static void paintEmpty(Graphics g0, Component c, String title, String text) {
+    static void paintEmpty(Graphics g0, Component c, String title0, String text0) {
+        String title = I18n.ui(title0), text = text0 == null ? null : I18n.ui(text0);
         Graphics2D g = smooth(g0.create());
         int w = c.getWidth(), maxW = Math.max(60, Math.min(320, w - 32));
         Font tfnt = StudioUi.UI.deriveFont(Font.BOLD);
@@ -894,7 +895,7 @@ final class StudioWidgets {
                 g2.setFont(StudioUi.UI);
                 g2.setColor(StudioUi.FAINT);
                 FontMetrics fm = g2.getFontMetrics();
-                g2.drawString(hint, x + in.left + 2, y + (h - fm.getHeight()) / 2 + fm.getAscent());
+                g2.drawString(I18n.ui(hint), x + in.left + 2, y + (h - fm.getHeight()) / 2 + fm.getAscent());
                 g2.dispose();
             }
             @Override public Insets getBorderInsets(Component c) { return inner == null ? new Insets(2, 6, 2, 6) : inner.getBorderInsets(c); }
