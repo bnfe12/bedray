@@ -442,6 +442,7 @@ final class Panels {
     /** The game's real render of this graph: after / before / split / side-by-side / against any earlier result. */
     static final class ResultPanel extends Listening {
         JScrollPane stripScroll;
+        JButton recordButton, saveFrame;
         enum Mode { AFTER("With shader"), BEFORE("Minecraft (no shader)"), SPLIT("Split slider"), SIDE("Side by side"), HISTORY("Compare with earlier");
             final String label;
             Mode(String l) { label = l; }
@@ -485,7 +486,9 @@ final class Panels {
                 rec.setForeground(model.recording() ? BAD : TEXT);
             });
             actions.add(rec);
-            actions.add(button("Save frame", "The frame with the shader as a PNG in the project's .studio/screenshots", model::saveFrame));
+            saveFrame = button("Save frame", "The frame with the shader as a PNG in the project's .studio/screenshots", model::saveFrame);
+            actions.add(saveFrame);
+            recordButton = rec;
             bar.add(actions, BorderLayout.EAST);
             root.add(bar, BorderLayout.NORTH);
             view = new JComponent() {
@@ -634,6 +637,9 @@ final class Panels {
                 model.shots.forEach(shots::addElement);
                 if (sel != null) strip.setSelectedValue(sel, false);
             }
+            boolean frame = model.liveAfter != null; // nothing to record or save before the game sends a frame
+            if (saveFrame != null) saveFrame.setEnabled(frame);
+            if (recordButton != null) recordButton.setEnabled(frame || model.recording());
             if (stripScroll != null && stripScroll.isVisible() == shots.isEmpty()) {
                 stripScroll.setVisible(!shots.isEmpty());
                 root.revalidate();

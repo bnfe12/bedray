@@ -86,6 +86,9 @@ final class NodeTree extends JList<Object> {
 
     void onPick(Consumer<StudioModel.Item> c) { onPick = c; }
 
+    /** Rows take the panel's width: long names end in "..." (the tooltip has them whole) instead of a sideways scroll bar. */
+    @Override public boolean getScrollableTracksViewportWidth() { return true; }
+
     void setFilter(String f) {
         filter = f == null ? "" : f.trim().toLowerCase(Locale.ROOT);
         rebuild();
