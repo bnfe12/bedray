@@ -1684,6 +1684,11 @@ public final class MosaicCodegen {
         o.a("    float4 timing;               // frameTimeCounter (s), frameTime (s), frameCounter, 0\n");
         o.a("    float4 depthInfo;            // near, far, depthAvailable (1/0), 0\n");
         o.a("};\n[[vk::binding(1, 0)]] ConstantBuffer<BedrayFrame> frame;\n\n");
+        // GLSL's mod (floor), which node code means: Slang's fmod truncates and differs for negative numbers
+        o.a("float glslMod(float x, float y) { return x - y * floor(x / y); }\n");
+        for (int k = 2; k <= 4; k++) o.a("float" + k + " glslMod(float" + k + " x, float" + k + " y) { return x - y * floor(x / y); }\n"
+            + "float" + k + " glslMod(float" + k + " x, float y) { return x - y * floor(x / y); }\n");
+        o.a("\n");
         if (nd.ray()) o.a("[[vk::binding(0, 0)]] RaytracingAccelerationStructure bedrayScene;\n\n");
         if (nd.scene()) o.a("[[vk::binding(2, 0)]] Sampler2D bedraySceneColor;\n");
         o.a("[[vk::image_format(\"rgba16f\")]] [[vk::binding(3, 0)]] RWTexture2D<float4> bedrayOutput;\n");

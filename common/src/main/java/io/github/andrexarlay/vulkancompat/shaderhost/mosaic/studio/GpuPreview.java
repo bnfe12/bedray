@@ -510,14 +510,34 @@ final class GpuPreview implements AutoCloseable {
     private static final java.util.Map<String, byte[]> GBUFFER_SPIRV = new java.util.HashMap<>();
 
     /** The G-buffer shader with the graph's settings (sky model) and the preview look as constants. */
-    static String gbufferSource(PreviewWorld.View view) {
+    static String gbufferSource(PreviewWorld.View view) { return gbufferSource(view, PreviewCompiler.slang()); }
+
+    /** The world shader with this view's constants: Slang (the default) or the legacy GLSL copy. */
+    static String gbufferSource(PreviewWorld.View view, boolean slang) {
         boolean blocks = view.blocks() != null, mesh = view.atlas().hasMesh();
-        return GBUFFER_GLSL.replace("%CONSTANTS%", io.github.andrexarlay.vulkancompat.shaderhost.mosaic.MosaicSettings.constants(view.graphSettings(), false)
-            + PreviewWorld.lookConstants(view.look()) + "const bool HAS_BLOCKS = " + blocks + ";\nconst bool HAS_MESH = " + mesh + ";\nconst bool HAS_BIOMES = " + view.atlas().hasBiomes() + ";\n" + cloudConstants(view.atlas().cloudRect())
+        String look = PreviewWorld.lookConstants(view.look()) + "const bool HAS_BLOCKS = " + blocks + ";\nconst bool HAS_MESH = " + mesh + ";\nconst bool HAS_BIOMES = " + view.atlas().hasBiomes() + ";\n" + cloudConstants(view.atlas().cloudRect())
             + rainConstants(view.atlas().rain(), PreviewWorld.weatherOf(view.world()))
             + skyConstants(view.atlas()) + shadowConstants(view.atlas().shadows())
             + "const bool HAS_SNOW_TEX = " + (view.atlas().snow() != null) + ";\nconst vec4 SNOW_RECT = " + (view.atlas().snow() == null ? "vec4(0.0)"
-            : "vec4(" + view.atlas().snow()[0] + ".0, " + view.atlas().snow()[1] + ".0, " + view.atlas().snow()[2] + ".0, " + view.atlas().snow()[3] + ".0)") + ";\n");
+            : "vec4(" + view.atlas().snow()[0] + ".0, " + view.atlas().snow()[1] + ".0, " + view.atlas().snow()[2] + ".0, " + view.atlas().snow()[3] + ".0)") + ";\n";
+        String settings = io.github.andrexarlay.vulkancompat.shaderhost.mosaic.MosaicSettings.constants(view.graphSettings(), slang);
+        return slang ? GBUFFER_SLANG.replace("%CONSTANTS%", settings + slangConstants(look)) : GBUFFER_GLSL.replace("%CONSTANTS%", settings + look);
+    }
+
+    /** GLSL constant lines as Slang: static const, floatN, and vec4[](...) arrays as { ... }. */
+    static String slangConstants(String glsl) {
+        StringBuilder sb = new StringBuilder();
+        for (String line : glsl.split("\n")) {
+            String l = line;
+            if (l.startsWith("const ")) l = "static " + l;
+            if (l.contains("[](")) {
+                l = l.replaceFirst("= vec([234])\\[\\]\\(", "= {");
+                if (l.endsWith(");")) l = l.substring(0, l.length() - 2) + "};";
+            }
+            l = l.replaceAll("\\bvec([234])\\b", "float$1").replaceAll("\\bivec([234])\\b", "int$1");
+            sb.append(l).append('\n');
+        }
+        return sb.toString();
     }
 
     /** The snapshot with the G-buffer's flags in the spare material bits: 0x80 quads in this cell, 0x40 a block drawn by its model. */
@@ -582,7 +602,9 @@ final class GpuPreview implements AutoCloseable {
     private static synchronized byte[] gbufferSpirv(String source) {
         byte[] cached = GBUFFER_SPIRV.get(source);
         if (cached != null) return cached;
-        MosaicShaderCheck.Result r = MosaicShaderCheck.compile(new MosaicCodegen.Generated(source, List.of(), null));
+        MosaicShaderCheck.Result r = source.contains("[[vk::binding")
+            ? io.github.andrexarlay.vulkancompat.shaderhost.mosaic.MosaicSlang.compile(new MosaicCodegen.Generated(source, List.of(), null), PreviewCompiler.slangc())
+            : MosaicShaderCheck.compile(new MosaicCodegen.Generated(source, List.of(), null));
         if (!r.ok()) throw new IllegalStateException("preview world shader: " + r.errors());
         if (GBUFFER_SPIRV.size() > 16) GBUFFER_SPIRV.clear();
         GBUFFER_SPIRV.put(source, r.spirv());
@@ -943,6 +965,514 @@ final class GpuPreview implements AutoCloseable {
     }
 
     /** The preview world's G-buffer: voxel rays through the world volume, block textures, the game's light map. */
+    /** The preview world in Slang (the source; GBUFFER_GLSL is the legacy-mode copy). */
+    static final String GBUFFER_SLANG = """
+        // Mosaic Studio's preview world (Slang): the G-buffer the graphs read - a voxel DDA through the volume with the game's
+        // textures, light map, smooth lighting, water, models, entity shadows, far field, sky, clouds, rain and fog.
+        struct BedrayFrame {
+            float4x4 projection; float4x4 projectionInverse; float4x4 modelView; float4x4 modelViewInverse;
+            float4 cameraPosition; float4 viewSize; float4 timing; float4 depthInfo;
+        };
+        [[vk::binding(1, 0)]] ConstantBuffer<BedrayFrame> frame;
+        // the volume: originRel (int4), camFrac (float4), size (int4), then 16-bit cells two per uint
+        [[vk::binding(15, 0)]] StructuredBuffer<uint> worldBuf;
+        [[vk::binding(6, 0)]] Sampler2D atlas;
+        [[vk::image_format("rgba16f")]] [[vk::binding(3, 0)]] RWTexture2D<float4> sceneOut;
+        [[vk::image_format("r32f")]] [[vk::binding(7, 0)]] RWTexture2D<float> distOut;
+        // the far field: head (int4), camY (int4), then one uint per column
+        [[vk::binding(8, 0)]] StructuredBuffer<uint> farBuf;
+        [[vk::binding(9, 0)]] StructuredBuffer<uint> blockIdsBuf;
+        [[vk::binding(10, 0)]] StructuredBuffer<uint4> blockInfoBuf;
+        [[vk::binding(11, 0)]] StructuredBuffer<uint> meshBuf;
+        [[vk::binding(12, 0)]] StructuredBuffer<float4> quadsBuf;
+        [[vk::binding(13, 0)]] StructuredBuffer<uint4> biomesBuf;
+        [[vk::binding(14, 0)]] StructuredBuffer<uint> bricksBuf;
+        int4 wOriginRel() { return int4(asint(worldBuf[0]), asint(worldBuf[1]), asint(worldBuf[2]), asint(worldBuf[3])); }
+        float4 wCamFrac() { return float4(asfloat(worldBuf[4]), asfloat(worldBuf[5]), asfloat(worldBuf[6]), asfloat(worldBuf[7])); }
+        int4 wSize() { return int4(asint(worldBuf[8]), asint(worldBuf[9]), asint(worldBuf[10]), asint(worldBuf[11])); }
+        int4 ffHead() { return int4(asint(farBuf[0]), asint(farBuf[1]), asint(farBuf[2]), asint(farBuf[3])); }
+        int4 ffCamY() { return int4(asint(farBuf[4]), asint(farBuf[5]), asint(farBuf[6]), asint(farBuf[7])); }
+        int2 atlasSize() { uint w, h; atlas.GetDimensions(w, h); return int2(int(w), int(h)); }
+        // GLSL's mod: x - y * floor(x / y) (fmod truncates, which differs for negative numbers)
+        float glslMod(float x, float y) { return x - y * floor(x / y); }
+        float2 glslMod(float2 x, float2 y) { return x - y * floor(x / y); }
+        float3 glslMod(float3 x, float3 y) { return x - y * floor(x / y); }
+        // a 4 x 4 x 4 brick of the volume with nothing in it (air, no model or entity quads)
+        bool brickEmpty(int3 cell) {
+            int3 b = (cell - wOriginRel().xyz) >> 2;
+            int3 bs = (wSize().xyz + 3) >> 2;
+            int i = (b.y * bs.z + b.z) * bs.x + b.x;
+            return (bricksBuf[i >> 5] & (1u << uint(i & 31))) == 0u;
+        }
+        %CONSTANTS%
+        bool inside(int3 c) {
+            int3 p = c - wOriginRel().xyz;
+            return all((p >= int3(0))) && all((p < wSize().xyz));
+        }
+        uint cellAt(int3 c) {
+            int3 p = c - wOriginRel().xyz;
+            if (any((p < int3(0))) || any((p >= wSize().xyz))) return 0xF000u;
+            int i = (p.y * wSize().z + p.z) * wSize().x + p.x;
+            return (worldBuf[12 + (i >> 1)] >> uint((i & 1) * 16)) & 0xFFFFu;
+        }
+        float3 sunDir() { float a = frame.timing.w * 6.2831853; return normalize(float3(-sin(a), cos(a), ms_sunTilt)); }
+        float starHash(float3 p) { return frac(sin(dot(p, float3(12.9898, 78.233, 37.719))) * 43758.5453); }
+        // a celestial square (the game's sun / moon quads): its texture where the direction falls inside it
+        float4 celestial(float3 dir, float3 c, float halfSize, float4 rect) {
+            float k = dot(dir, c);
+            if (k <= 0.0) return float4(0.0);
+            float3 right = normalize(cross(c, abs(c.y) > 0.99 ? float3(1.0, 0.0, 0.0) : float3(0.0, 0.0, 1.0)));
+            float3 up = cross(right, c);
+            float2 uv = float2(dot(dir, right), dot(dir, up)) / k / halfSize * 0.5 + 0.5;
+            if (any((uv < float2(0.0))) || any((uv > float2(1.0)))) return float4(0.0);
+            return atlas.SampleLevel((rect.xy + uv * rect.zw) / float2(atlasSize()), 0.0);
+        }
+        // the game's sky: the biome's sky colour overhead, its fog colour at the horizon, a sunrise / sunset glow,
+        // the sun and moon squares and stars, all dimmed by the time of day
+        float3 vanillaSky(float3 dir) {
+            float3 sun = sunDir();
+            float day = clamp(sun.y * 2.0 + 0.5, 0.0, 1.0);
+            float3 top = VANILLA_SKY * day, fog = VANILLA_FOG * (day * 0.94 + 0.06);
+            float3 c = lerp(fog, top, smoothstep(-0.05, 0.45, dir.y));
+            // sunrise / sunset: orange towards the sun while it is near the horizon
+            float low = clamp(1.0 - abs(sun.y) / 0.4, 0.0, 1.0);
+            float2 sh = normalize(sun.xz + float2(1e-5)), dh = normalize(dir.xz + float2(1e-5));
+            float toward = pow(max(dot(sh, dh), 0.0), 3.0) * clamp(1.0 - dir.y * 2.5, 0.0, 1.0);
+            c = lerp(c, float3(1.0, 0.52, 0.24) * max(day, 0.3), low * toward * pw_sunsetGlow);
+            if (day < 0.6) { // stars
+                float3 cell = floor(dir * 220.0);
+                float st = starHash(cell);
+                if (st > 0.9975 && dir.y > 0.0) c += float3((st - 0.9975) * 400.0 * (0.6 - day) * pw_stars);
+            }
+            if (HAS_SUN) { float4 s = celestial(dir, sun, 0.15, SUN_RECT); c += s.rgb * s.a * 1.2; }
+            if (HAS_MOON) { float4 m = celestial(dir, -sun, 0.10, MOON_RECT); c += m.rgb * m.a * (1.0 - day * 0.8); }
+            return c;
+        }
+        // the graph's own sky model (graph settings) plus a moon
+        float3 sky(float3 dir) {
+            if (pw_vanillaSky > 0.5) return vanillaSky(dir);
+            float3 sun = sunDir();
+            float day = clamp(sun.y * ms_skyDayRise + ms_skyDayOffset, ms_skyNight, 1.0);
+            float3 c = lerp(ms_skyHorizon, ms_skyZenith, clamp(dir.y, 0.0, 1.0)) * day;
+            c += ms_sunDiscColor * pow(max(dot(dir, sun), 0.0), ms_sunDiscSharpness) * ms_sunDiscBrightness * day;
+            c += float3(0.8, 0.85, 1.0) * pow(max(dot(dir, -sun), 0.0), pw_moonSharpness) * pw_moonBrightness * (1.0 - day);
+            return c;
+        }
+        float3 viewDir(float2 uv) {
+            float4 v = mul(frame.projectionInverse, float4(uv * 2.0 - 1.0, 1.0, 1.0));
+            return normalize(mul(frame.modelViewInverse, float4(normalize(v.xyz / v.w), 0.0)).xyz);
+        }
+        int tileOf(uint m, float3 n) {
+            if (m == 4u) return n.y > 0.5 ? 15 : (n.y < -0.5 ? 16 : 4);
+            if (m == 7u && abs(n.y) > 0.5) return 17;
+            return int(m);
+        }
+        // the block's own textures (top, side, bottom) when the world names its blocks, else the material class tile
+        int tileFor(int3 c, uint m, float3 n) {
+            if (HAS_BLOCKS) {
+                int3 p = c - wOriginRel().xyz;
+                int i = (p.y * wSize().z + p.z) * wSize().x + p.x;
+                uint b = (blockIdsBuf[i >> 1] >> uint((i & 1) * 16)) & 0xFFFFu;
+                if (b != 0u) {
+                    uint4 inf = blockInfoBuf[b];
+                    if ((inf.w & 1u) != 0u) {
+                        uint v = n.y > 0.5 ? inf.x : (n.y < -0.5 ? inf.z : inf.y);
+                        int tile = int(v & 0xFFFFFu);
+                        uint frames = (v >> 20) & 255u, ft = max((v >> 28) & 15u, 1u);
+                        if (frames > 1u && pw_animate > 0.5) tile += int(uint(floor(frame.timing.x * 20.0 / float(ft))) % frames);
+                        return tile;
+                    }
+                }
+            }
+            return tileOf(m, n);
+        }
+        float4 texel(int tile, float3 q, float3 n) {
+            float2 f = abs(n.x) > 0.5 ? float2(q.z * -n.x, q.y) : abs(n.y) > 0.5 ? float2(q.x, q.z) : float2(q.x * n.z, q.y);
+            f = frac(f);
+            int2 asz = atlasSize();
+            int cols = asz.x / 16, rows = asz.y / 16;
+            float2 base = float2(float(tile % cols), float(tile / cols));
+            return atlas.SampleLevel((base + clamp(f, float2(0.002), float2(0.998))) / float2(float(cols), float(rows)), 0.0);
+        }
+        // the game's light map: sky light by the time of day, coloured block light, per-face shading (all from the look)
+        float curve(float l) { return l / ((1.0 + pw_lightCurve) - pw_lightCurve * l); }
+        static float g_day = 1.0; // daylight of this frame, set once at the start of main()
+        // the game's brightness option (Moody 0 .. Bright 1): lifts the dark end of the light map
+        float bright(float l) { return lerp(l, 1.0 - pow(1.0 - l, 4.0), pw_brightness); }
+        float3 lightOf(uint front) {
+            float s = float((front >> 12) & 15u) / 15.0, b = float((front >> 8) & 15u) / 15.0;
+            // sky light turns bluish as the day fades, like the game's light map at night
+            float3 skyTint = lerp(pw_nightSkyColor, float3(1.0), smoothstep(pw_nightLevel, 1.0, g_day));
+            float3 l = max(float3(bright(curve(s) * g_day)) * skyTint, pw_blockColor * bright(curve(b)) * pw_blockBoost);
+            return min(l + pw_ambient, float3(1.0));
+        }
+        float faceShade(float3 n) {
+            float ax = abs(n.x), ay = abs(n.y), az = abs(n.z);
+            return ay >= ax && ay >= az ? (n.y > 0.0 ? pw_faceTop : pw_faceBottom) : (ax >= az ? pw_faceX : pw_faceZ);
+        }
+        float3 light(uint front, float3 n) { return lightOf(front) * faceShade(n); }
+        bool solidCell(int3 c) {
+            uint m = cellAt(c) & 0x3Fu;
+            return !(m == 0u || m == 1u || m == 2u || m == 5u || m == 6u || m == 10u || m == 11u || m == 13u);
+        }
+        // smooth lighting: the light of the four cells around each corner of the face, blended across it, with ambient occlusion
+        bool solidOf(uint c) {
+            uint m = c & 0x3Fu;
+            return !(m == 0u || m == 1u || m == 2u || m == 5u || m == 6u || m == 10u || m == 11u || m == 13u || (c & 0x40u) != 0u);
+        }
+        float3 smoothLight(int3 front, float3 n, float3 q) {
+            if (pw_smoothLighting < 0.5) return light(cellAt(front), n);
+            int3 tu = abs(n.x) > 0.5 ? int3(0, 0, 1) : int3(1, 0, 0);
+            int3 tv = abs(n.y) > 0.5 ? int3(0, 0, 1) : int3(0, 1, 0);
+            float3 fq = frac(q);
+            float2 f = float2(dot(fq, float3(tu)), dot(fq, float3(tv)));
+            // the 3 x 3 cells in front of the face, read once
+            uint nb[9];
+            for (int j = 0; j < 3; j++) for (int i = 0; i < 3; i++) nb[j * 3 + i] = cellAt(front + tu * (i - 1) + tv * (j - 1));
+            float3 l0 = lightOf(nb[4]);
+            float3 corner[4];
+            for (int k = 0; k < 4; k++) {
+                int su = (k & 1) == 0 ? 0 : 2, sv = (k & 2) == 0 ? 0 : 2;
+                uint ca = nb[3 + su], cb = nb[sv * 3 + 1], cd = nb[sv * 3 + su];
+                bool sa = solidOf(ca), sb = solidOf(cb), sd = sa && sb ? true : solidOf(cd);
+                float3 sum = l0;
+                float cnt = 1.0;
+                if (!sa) { sum += lightOf(ca); cnt += 1.0; }
+                if (!sb) { sum += lightOf(cb); cnt += 1.0; }
+                if (!sd) { sum += lightOf(cd); cnt += 1.0; }
+                float occ = (sa ? 1.0 : 0.0) + (sb ? 1.0 : 0.0) + (sd ? 1.0 : 0.0);
+                corner[k] = sum / cnt * (1.0 - occ * pw_aoStrength / 3.0);
+            }
+            float3 l = lerp(lerp(corner[0], corner[1], f.x), lerp(corner[2], corner[3], f.x), f.y);
+            return l * faceShade(n);
+        }
+        // the biome colour of a column: kind 1 grass, 2 foliage, 3 water
+        float3 biomeTint(int3 cell, int kind) {
+            if (!HAS_BIOMES || kind == 0) return float3(1.0);
+            int3 p = clamp(cell - wOriginRel().xyz, int3(0), wSize().xyz - 1);
+            uint4 b = biomesBuf[p.z * wSize().x + p.x];
+            uint rgb = kind == 1 ? b.x : kind == 2 ? b.y : b.z;
+            return float3(float((rgb >> 16) & 255u), float((rgb >> 8) & 255u), float(rgb & 255u)) / 255.0;
+        }
+        // the quads of models (stairs, torches, flowers...) and entities listed in a cell: the nearest opaque texel between tIn and tOut
+        bool meshHit(int3 cell, float3 o, float3 d, float tIn, float tOut, out float tHit, out float3 nHit, out float4 col) {
+            tHit = 1e30;
+            if (!HAS_MESH || pw_models < 0.5) return false;
+            int3 p = cell - wOriginRel().xyz;
+            int ci = (p.y * wSize().z + p.z) * wSize().x + p.x;
+            uint mc = meshBuf[ci];
+            if ((mc & 255u) == 0u) return false;
+            int cells = wSize().x * wSize().y * wSize().z;
+            float3 org = float3(wOriginRel().xyz);
+            float2 asz = float2(atlasSize());
+            bool hit = false;
+            for (uint k = 0u; k < (mc & 255u); k++) {
+                int qi = int(meshBuf[cells + int((mc >> 8) & 0x3FFFFFu) + int(k)]) * 5;
+                float4 a = quadsBuf[qi], b = quadsBuf[qi + 1], c2 = quadsBuf[qi + 2], uvq = quadsBuf[qi + 3], e = quadsBuf[qi + 4];
+                float3 p0 = a.xyz + org, e1 = b.xyz, e2 = c2.xyz;
+                float3 nq = cross(e1, e2);
+                float den = dot(d, nq);
+                if (abs(den) < 1e-9) continue;
+                float t = dot(p0 - o, nq) / den;
+                if (t < tIn - 1e-4 || t > tOut + 1e-4 || t >= tHit || t <= 0.0) continue;
+                float3 h = o + d * t - p0;
+                float d11 = dot(e1, e1), d12 = dot(e1, e2), d22 = dot(e2, e2), h1 = dot(h, e1), h2 = dot(h, e2), det = d11 * d22 - d12 * d12;
+                if (abs(det) < 1e-12) continue;
+                float s = (d22 * h1 - d12 * h2) / det, w = (d11 * h2 - d12 * h1) / det;
+                if (s < 0.0 || s > 1.0 || w < 0.0 || w > 1.0) continue;
+                float2 uv = clamp(uvq.xy + uvq.zw * s + e.xy * w, float2(0.0005), float2(0.9995));
+                float2 px = float2(a.w, b.w) + uv * float2(c2.w, e.z);
+                float4 tx = atlas.SampleLevel(px / asz, 0.0);
+                if (tx.a < pw_cutout) continue;
+                tHit = t;
+                nHit = normalize(nq) * (den > 0.0 ? -1.0 : 1.0);
+                int kind = e.w == 2.0 ? 1 : e.w == 4.0 ? 2 : 0;
+                col = float4(tx.rgb * biomeTint(cell, kind), tx.a);
+                hit = true;
+            }
+            return hit;
+        }
+        // the colour a cube face takes from its biome (block flags 4 grass, 8 foliage, 16 water, 32 top face only)
+        float3 cubeTint(int3 c, float3 n) {
+            if (!HAS_BIOMES || !HAS_BLOCKS) return float3(1.0);
+            int3 p = c - wOriginRel().xyz;
+            int i = (p.y * wSize().z + p.z) * wSize().x + p.x;
+            uint b = (blockIdsBuf[i >> 1] >> uint((i & 1) * 16)) & 0xFFFFu;
+            if (b == 0u) return float3(1.0);
+            uint f = blockInfoBuf[b].w;
+            if ((f & 32u) != 0u && n.y < 0.5) return float3(1.0);
+            return biomeTint(c, (f & 4u) != 0u ? 1 : (f & 8u) != 0u ? 2 : (f & 16u) != 0u ? 3 : 0);
+        }
+        bool modelCell(int3 c) {
+            if (!HAS_BLOCKS || !HAS_MESH || pw_models < 0.5) return false;
+            int3 p = c - wOriginRel().xyz;
+            int i = (p.y * wSize().z + p.z) * wSize().x + p.x;
+            uint b = (blockIdsBuf[i >> 1] >> uint((i & 1) * 16)) & 0xFFFFu;
+            return b != 0u && (blockInfoBuf[b].w & 2u) != 0u;
+        }
+        [shader("compute")]
+        [numthreads(8, 8, 1)]
+        void main(uint3 tid : SV_DispatchThreadID) {
+            int2 px = int2(tid.xy);
+            uint ow, oh;
+            sceneOut.GetDimensions(ow, oh);
+            int2 size = int2(int(ow), int(oh));
+            if (px.x >= size.x || px.y >= size.y) return;
+            g_day = clamp(sunDir().y * pw_dayRise + pw_dayOffset, pw_nightLevel, 1.0);
+            float2 uv = (float2(px) + 0.5) / float2(size);
+            float3 d = viewDir(uv);
+            float3 o = wCamFrac().xyz;
+            int3 cell = int3(floor(o));
+            int3 stp = int3(sign(d));
+            float3 delta = float3(abs(d.x) > 1e-6 ? 1.0 / abs(d.x) : 1e30, abs(d.y) > 1e-6 ? 1.0 / abs(d.y) : 1e30, abs(d.z) > 1e-6 ? 1.0 / abs(d.z) : 1e30);
+            float3 f = o - float3(cell);
+            float3 nextT = float3(d.x > 0.0 ? 1.0 - f.x : f.x, d.y > 0.0 ? 1.0 - f.y : f.y, d.z > 0.0 ? 1.0 - f.z : f.z) * delta;
+            float3 acc = float3(0.0);
+            float trans = 1.0, depth = 1.0e6;
+            uint prev = cellAt(cell) & 0x3Fu;
+            bool entered = inside(cell);
+            float tExit = 0.0;
+            for (int i = 0; i < 4096; i++) {
+                float t;
+                float3 n;
+                int3 back = cell;
+                if (nextT.x <= nextT.y && nextT.x <= nextT.z) { t = nextT.x; cell.x += stp.x; nextT.x += delta.x; n = float3(-float(stp.x), 0.0, 0.0); }
+                else if (nextT.y <= nextT.z) { t = nextT.y; cell.y += stp.y; nextT.y += delta.y; n = float3(0.0, -float(stp.y), 0.0); }
+                else { t = nextT.z; cell.z += stp.z; nextT.z += delta.z; n = float3(0.0, 0.0, -float(stp.z)); }
+                if (t > pw_maxDistance) break;
+                bool in_ = inside(cell);
+                if (!in_) { if (entered) { tExit = t; break; } else continue; }
+                entered = true;
+                if (pw_brickSkip > 0.5 && brickEmpty(cell)) {
+                    // fly over the empty brick: to the last cell before its far side, then step on as usual
+                    int3 bmin = (((cell - wOriginRel().xyz) >> 2) << 2) + wOriginRel().xyz;
+                    float3 lo = float3(bmin), hi = lo + 4.0;
+                    float3 tb = float3(d.x > 0.0 ? (hi.x - o.x) / d.x : d.x < 0.0 ? (lo.x - o.x) / d.x : 1e30,
+                                   d.y > 0.0 ? (hi.y - o.y) / d.y : d.y < 0.0 ? (lo.y - o.y) / d.y : 1e30,
+                                   d.z > 0.0 ? (hi.z - o.z) / d.z : d.z < 0.0 ? (lo.z - o.z) / d.z : 1e30);
+                    float te = min(tb.x, min(tb.y, tb.z)) - 1e-3;
+                    if (te > t) {
+                        cell = clamp(int3(floor(o + d * te)), bmin, bmin + 3);
+                        nextT = float3(d.x > 0.0 ? (float(cell.x + 1) - o.x) / d.x : d.x < 0.0 ? (float(cell.x) - o.x) / d.x : 1e30,
+                                     d.y > 0.0 ? (float(cell.y + 1) - o.y) / d.y : d.y < 0.0 ? (float(cell.y) - o.y) / d.y : 1e30,
+                                     d.z > 0.0 ? (float(cell.z + 1) - o.z) / d.z : d.z < 0.0 ? (float(cell.z) - o.z) / d.z : 1e30);
+                    }
+                    prev = 0u;
+                    continue;
+                }
+                uint c = cellAt(cell), m = c & 0x3Fu;
+                // models (stairs, slabs, torches, plants...) and entities: their quads inside this cell
+                float tOut = min(nextT.x, min(nextT.y, nextT.z));
+                float tm; float3 nm; float4 cm;
+                if ((c & 0x80u) != 0u && meshHit(cell, o, d, t, tOut, tm, nm, cm)) {
+                    int3 lc = int3(floor(o + d * tm + nm * 0.02));
+                    uint l0 = cellAt(cell), l1 = cellAt(lc), l2 = cellAt(cell + int3(0, 1, 0));
+                    uint sky = max(max((l0 >> 12) & 15u, (l1 >> 12) & 15u), (l2 >> 12) & 15u);
+                    uint blk = max(max((l0 >> 8) & 15u, (l1 >> 8) & 15u), (l2 >> 8) & 15u);
+                    float3 col = m == 13u ? cm.rgb : cm.rgb * lightOf((sky << 12) | (blk << 8)) * faceShade(nm);
+                    depth = min(depth, tm);
+                    acc += trans * col;
+                    trans = 0.0;
+                    break;
+                }
+                if (m == 0u || ((c & 0x40u) != 0u && HAS_MESH && pw_models > 0.5)) { prev = m == 0u ? 0u : prev; continue; }
+                uint front = cellAt(back);
+                float3 q = o + d * t;
+                float4 tx = texel(tileFor(cell, m, n), q, n);
+                tx.rgb *= cubeTint(cell, n);
+                if (m == 1u) {
+                    if (prev == 1u) continue;
+                    // the top water block: its surface sits below the block's top, like the game's (World look: Water level)
+                    if ((cellAt(cell + int3(0, 1, 0)) & 0x3Fu) != 1u && pw_waterLevel < 0.999) {
+                        float top = float(cell.y) + pw_waterLevel;
+                        if (q.y > top + 1e-4) {
+                            if (d.y >= 0.0) continue;
+                            float ts = (top - o.y) / d.y;
+                            if (ts > tOut) continue; // leaves the cell above the water
+                            t = ts;
+                            n = float3(0.0, 1.0, 0.0);
+                            q = o + d * t;
+                            tx = texel(tileFor(cell, m, n), q, n);
+                            tx.rgb *= cubeTint(cell, n);
+                            front = cellAt(cell + int3(0, 1, 0)); // the light above the surface
+                        }
+                    }
+                    prev = 1u;
+                    depth = min(depth, t);
+                    float3 w = tx.rgb * light(front, n) + sky(reflect(d, n)) * pw_waterReflection;
+                    acc += trans * pw_waterOpacity * w;
+                    trans *= 1.0 - pw_waterOpacity;
+                    continue;
+                }
+                prev = m;
+                if ((m == 5u || m == 6u || m == 11u) && tx.a < pw_cutout) continue; // cutout leaves, plants, glass
+                float3 col = (m == 2u || m == 13u) ? tx.rgb : tx.rgb * smoothLight(back, n, q);
+                // the round shadow of entities standing on this top face
+                if (SHADOW_COUNT > 0 && n.y > 0.5 && pw_entityShadows > 0.0) {
+                    float3 vq = q - float3(wOriginRel().xyz);
+                    for (int si = 0; si < SHADOW_COUNT; si++) {
+                        float4 e = SHADOWS[si];
+                        float dy = vq.y - e.y;
+                        if (dy > 0.1 || dy < -1.2) continue;
+                        float r = length(vq.xz - e.xz) / e.w;
+                        if (r < 1.0) {
+                            // full out to 70 % of the radius, then a narrow soft rim (the game's shadow reaches past the mob's body)
+                            float inner = clamp((1.0 - r) / 0.3, 0.0, 1.0) * clamp(1.0 + dy, 0.0, 1.0);
+                            col *= 1.0 - pw_entityShadows * inner;
+                        }
+                    }
+                }
+                depth = min(depth, t);
+                if (m == 11u || m == 10u) {
+                    acc += trans * pw_glassOpacity * col;
+                    trans *= 1.0 - pw_glassOpacity;
+                    continue;
+                }
+                acc += trans * col;
+                trans = 0.0;
+                break;
+            }
+            // beyond the volume: the far field (top block height and class of every column) marched with growing steps
+            if (trans > 0.0 && ffHead().w == 1) {
+                float t = max(tExit, 0.5), lastY = 1e9;
+                int fsz = ffHead().z;
+                float maxTop = float(ffCamY().y - ffCamY().x) + 1.0;
+                for (int i = 0; i < 1024; i++) {
+                    if (t > pw_farDistance) break;
+                    float3 q = o + d * t;
+                    if (q.y > maxTop && d.y >= 0.0) break; // above every hill and still rising: only sky ahead
+                    int2 c = int2(floor(q.xz)) - ffHead().xy;
+                    if (c.x < 0 || c.y < 0 || c.x >= fsz || c.y >= fsz) break;
+                    uint fc = farBuf[8 + (c.y * fsz + c.x)];
+                    int hAbs = int(fc & 0xFFFFu) - 32768;
+                    if (hAbs > -32000) {
+                        float top = float(hAbs - ffCamY().x) + 1.0;
+                        float canopy = float((fc >> 24) & 0xFFu);
+                        uint m = (fc >> 16) & 0x7Fu;
+                        bool trunk = ((fc >> 16) & 0x80u) != 0u;
+                        // a column under leaves: the canopy (at most pw_canopyDepth blocks) over open air over the ground
+                        float ground = top - canopy;
+                        bool inCanopy = canopy > 0.0 && q.y < top && q.y >= top - min(canopy, pw_canopyDepth);
+                        bool inGround = q.y < (canopy > 0.0 ? ground : top);
+                        // the trunk: a log column from the ground up to the canopy, narrower than the block (pw_trunkWidth)
+                        float2 fq = frac(q.xz) - 0.5;
+                        bool inTrunk = trunk && canopy > 0.0 && q.y >= ground && q.y < top && max(abs(fq.x), abs(fq.y)) < pw_trunkWidth * 0.5;
+                        if (inCanopy || inGround || inTrunk) {
+                            float surf = inCanopy ? top : (canopy > 0.0 ? ground : top);
+                            if (!inCanopy && !inTrunk && canopy > 0.0) m = 4u; // the ground under trees
+                            if (inTrunk && !inCanopy) m = 7u;
+                            float3 n = lastY >= surf ? float3(0.0, 1.0, 0.0)
+                                : (abs(d.x) > abs(d.z) ? float3(-sign(d.x), 0.0, 0.0) : float3(0.0, 0.0, -sign(d.z)));
+                            float3 qs = n.y > 0.5 ? float3(q.x, surf, q.z) : q;
+                            float4 tx = texel(tileOf(m, n), qs, n);
+                            float3 col = (m == 2u || m == 13u) ? tx.rgb : tx.rgb * light(0xF000u, n);
+                            if (m == 1u) col = col * pw_waterOpacity + sky(reflect(d, n)) * pw_waterReflection;
+                            acc += trans * col;
+                            depth = min(depth, t);
+                            trans = 0.0;
+                            break;
+                        }
+                        lastY = q.y;
+                    }
+                    t += max(0.35, t * pw_farStep);
+                }
+            }
+            float3 skyCol = sky(d);
+            // the game's clouds: clouds.png, 12 x 12 blocks per texel, as boxes pw_cloudThickness high (the game's Fancy
+            // clouds; 0 draws the flat layer), with brighter tops and darker sides and bottoms; they cover the sky and
+            // whatever lies behind them
+            bool cloudHit = false;
+            float cloudT = 1.0e6;
+            float3 cloudCol = float3(0.0);
+            float cloudA = 0.0;
+            if (HAS_CLOUDS && pw_clouds > 0.5) {
+                float3 cam = frame.cameraPosition.xyz;
+                float h0 = pw_cloudHeight, h1 = pw_cloudHeight + max(pw_cloudThickness, 0.0);
+                float ta = 0.0, tb = pw_farDistance;
+                bool anyHit = true;
+                if (abs(d.y) < 1e-5) anyHit = cam.y >= h0 && cam.y <= h1;
+                else {
+                    float t0 = (h0 - cam.y) / d.y, t1 = (h1 - cam.y) / d.y;
+                    ta = max(min(t0, t1), 0.0);
+                    tb = max(t0, t1);
+                }
+                tb = min(tb, min(depth, pw_farDistance));
+                if (anyHit && ta < tb) {
+                    float2 W = CLOUD_RECT.zw;
+                    float3 p = cam + d * ta;
+                    p.x += frame.timing.x * pw_cloudSpeed;
+                    int2 c = int2(floor(p.xz / 12.0));
+                    float2 dd = d.xz;
+                    int2 st = int2(sign(dd));
+                    float2 tdel = float2(abs(dd.x) > 1e-6 ? 12.0 / abs(dd.x) : 1e30, abs(dd.y) > 1e-6 ? 12.0 / abs(dd.y) : 1e30);
+                    float2 fr = p.xz / 12.0 - float2(c);
+                    float2 tnext = float2(dd.x > 0.0 ? 1.0 - fr.x : fr.x, dd.y > 0.0 ? 1.0 - fr.y : fr.y) * tdel + ta;
+                    float t = ta;
+                    // the face the ray enters by: the slab's top or bottom, else a side
+                    float shade = ta > 0.0 ? (d.y < 0.0 ? 1.0 : 0.7) : 0.85;
+                    for (int i = 0; i < 128 && t < tb; i++) {
+                        float2 tex = (glslMod(float2(c), W) + 0.5) / W;
+                        float4 cl = atlas.SampleLevel((CLOUD_RECT.xy + tex * W) / float2(atlasSize()), 0.0);
+                        if (cl.a > 0.5) {
+                            float dayC = clamp(sunDir().y * pw_dayRise + pw_dayOffset, pw_nightLevel, 1.0);
+                            float fade = 1.0 - smoothstep(pw_farDistance * 0.5, pw_farDistance, t);
+                            cloudHit = true;
+                            cloudT = t;
+                            cloudCol = float3(dayC) * shade;
+                            cloudA = pw_cloudOpacity * fade;
+                            break;
+                        }
+                        if (tnext.x < tnext.y) { t = tnext.x; tnext.x += tdel.x; c.x += st.x; shade = 0.9; }
+                        else { t = tnext.y; tnext.y += tdel.y; c.y += st.y; shade = 0.8; }
+                        if (pw_cloudThickness <= 0.0) break; // the flat layer: only the texel where the ray meets it
+                    }
+                }
+            }
+            float rain = pw_rain > 1.5 ? 1.0 : pw_rain > 0.5 ? WORLD_RAIN : 0.0;
+            skyCol *= 1.0 - rain * pw_rainDarken * 2.0;
+            if (trans > 0.0) acc += trans * skyCol;
+            if (cloudHit) {
+                acc = lerp(acc, cloudCol * (1.0 - rain * pw_rainDarken), cloudA);
+                depth = min(depth, cloudT); // the game's clouds have depth: graphs (and the Clouds part) find them
+            }
+            acc *= 1.0 - rain * pw_rainDarken;
+            // the game's rain: its texture on cylinders around the camera, falling
+            // cold biome at the camera: snow (slow, white) instead of rain, like the game
+            bool snowing = false;
+            if (HAS_BIOMES && HAS_SNOW_TEX) {
+                int3 cp = clamp(int3(floor(o)) - wOriginRel().xyz, int3(0), wSize().xyz - 1);
+                snowing = float(int(biomesBuf[cp.z * wSize().x + cp.x].w) - 10000) / 1000.0 < pw_snowTemperature;
+            }
+            if (rain > 0.0 && (HAS_RAIN_TEX || snowing)) {
+                float2 dh = d.xz;
+                float dl = length(dh);
+                for (int k = 0; k < 4 && dl > 1e-4; k++) {
+                    float rad = 2.0 + float(k) * 2.5;
+                    float tr = rad / dl;
+                    if (tr >= depth) break;
+                    float3 hp = d * tr;
+                    float ang = atan2(hp.z, hp.x);
+                    // one quarter of the texture's width per block of arc and per 4 blocks of height, like the game's rain quads
+                    float speed = snowing ? pw_rainSpeed * pw_snowSpeed : pw_rainSpeed;
+                    float2 ruv = float2(frac(ang * rad * 0.25 + float(k) * 0.37 + (snowing ? sin(frame.timing.x * 0.7 + float(k)) * 0.05 : 0.0)),
+                        frac((hp.y + frame.cameraPosition.y) * 0.25 + frame.timing.x * speed + float(k) * 0.21));
+                    float4 rect = snowing ? SNOW_RECT : RAIN_RECT;
+                    float4 rt = atlas.SampleLevel((rect.xy + ruv * rect.zw) / float2(atlasSize()), 0.0);
+                    acc = lerp(acc, snowing ? rt.rgb : rt.rgb * float3(0.8, 0.85, 0.95), rt.a * pw_rainOpacity * rain);
+                }
+            }
+            // the game's distance fog towards the sky colour at the horizon
+            if (pw_fog > 0.5 && depth < 1.0e5) {
+                float end = pw_maxDistance;
+                float fogT = smoothstep(end * pw_fogStart, end, depth);
+                acc = lerp(acc, sky(normalize(float3(d.x, 0.0, d.z) + float3(0.0, 0.05, 0.0))), fogT);
+            }
+            sceneOut[px] = float4(acc, 1.0);
+            distOut[px] = depth;
+        }
+
+        """;
+
     static final String GBUFFER_GLSL = """
         #version 460
         layout(local_size_x = 8, local_size_y = 8, local_size_z = 1) in;
