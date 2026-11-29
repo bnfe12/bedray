@@ -43,6 +43,8 @@ final class I18n {
     private static volatile Map<String, String> dict = Map.of();
     /** UPPER-CASE headings (the code upper-cases them before they show): the same entries, keyed in upper case. */
     private static volatile Map<String, String> upper = Map.of();
+    /** Entries with {0}, {1}... (status lines, counts): regex and translation template, the longest key first. */
+    private static volatile java.util.List<Object[]> patterns = java.util.List.of();
     private static volatile Set<String> nodeNames = Set.of();
     private static volatile Lang current = Lang.EN;
     private static final String ORIGINAL = "mosaic.i18n.text", ORIGINAL_TIP = "mosaic.i18n.tip", HOOKED = "mosaic.i18n.hooked";
@@ -72,6 +74,24 @@ final class I18n {
         Map<String, String> u = new HashMap<>();
         for (var e : d.entrySet()) u.putIfAbsent(e.getKey().toUpperCase(java.util.Locale.ROOT), e.getValue().toUpperCase(java.util.Locale.ROOT));
         upper = u;
+        java.util.List<Object[]> ps = new java.util.ArrayList<>();
+        for (var e : d.entrySet()) {
+            String k = e.getKey();
+            if (!k.contains("{0}")) continue;
+            StringBuilder re = new StringBuilder("^");
+            java.util.regex.Matcher m = java.util.regex.Pattern.compile("\\{(\\d)\\}").matcher(k);
+            int last = 0;
+            java.util.List<Integer> order = new java.util.ArrayList<>();
+            while (m.find()) {
+                re.append(java.util.regex.Pattern.quote(k.substring(last, m.start()))).append("(.+?)");
+                order.add(Integer.parseInt(m.group(1)));
+                last = m.end();
+            }
+            re.append(java.util.regex.Pattern.quote(k.substring(last))).append("$");
+            ps.add(new Object[] {java.util.regex.Pattern.compile(re.toString(), java.util.regex.Pattern.DOTALL), e.getValue(), order, k.length()});
+        }
+        ps.sort((a, b) -> Integer.compare((Integer) b[3], (Integer) a[3]));
+        patterns = ps;
         Set<String> names = new HashSet<>();
         try {
             for (var e : io.github.andrexarlay.vulkancompat.shaderhost.mosaic.MosaicCatalog.all()) {
@@ -115,6 +135,24 @@ final class I18n {
         if (s.length() > 2 && s.equals(s.toUpperCase(java.util.Locale.ROOT))) {
             t = upper.get(s);
             if (t != null) return t;
+        }
+        return pattern(s, 0);
+    }
+
+    /** A text built from parts ("11 nodes, 8 node functions, 0 frames."): the template's translation, its parts translated too. */
+    private static String pattern(String s, int depth) {
+        if (depth > 3 || s.length() > 400) return s;
+        for (Object[] p : patterns) {
+            java.util.regex.Matcher m = ((java.util.regex.Pattern) p[0]).matcher(s);
+            if (!m.matches()) continue;
+            @SuppressWarnings("unchecked") java.util.List<Integer> order = (java.util.List<Integer>) p[2];
+            String out = (String) p[1];
+            for (int i = 0; i < order.size(); i++) {
+                String part = m.group(i + 1), tr = dict.get(part);
+                if (tr == null) tr = part.matches("[-+0-9., %×x·]*") ? part : pattern(part, depth + 1);
+                out = out.replace("{" + order.get(i) + "}", tr);
+            }
+            return out;
         }
         return s;
     }
@@ -180,10 +218,23 @@ final class I18n {
     /** After a language or switch change: every open window again, from the English it remembered. */
     static void refreshAll() {
         load();
+        String face = fontFace("Segoe UI");
         for (Window w : Window.getWindows()) {
+            refont(w, face); // Chinese needs a face with its glyphs: swap it in everywhere, no restart
             translateTree(w);
+            w.revalidate();
             w.repaint();
         }
+    }
+
+    private static final Set<String> UI_FACES = Set.of("Segoe UI", "Microsoft YaHei UI", "Microsoft YaHei", "Noto Sans CJK SC", "PingFang SC", Font.DIALOG);
+
+    private static void refont(Component c, String face) {
+        Font f = c.getFont();
+        if (f != null && UI_FACES.contains(f.getFamily()) && !f.getFamily().equals(face) && !f.getName().equals(face))
+            c.setFont(new Font(face, f.getStyle(), f.getSize()));
+        if (c instanceof Container ct) for (Component ch : ct.getComponents()) refont(ch, face);
+        if (c instanceof JMenu m) for (Component ch : m.getMenuComponents()) refont(ch, face);
     }
 
     static void translateTree(Component c) {

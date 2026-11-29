@@ -389,7 +389,7 @@ final class Panels {
                     String name = step == 0 ? "Start" : step <= current ? (step - 1 < done.size() ? done.get(step - 1) : "")
                         : r < redo.size() ? redo.get(r) : "";
                     String num = "<span style='color:" + hex(FAINT) + "'>" + step + "</span>&nbsp;&nbsp;";
-                    c.setText("<html>" + num + esc(name) + "</html>");
+                    c.setText("<html>" + num + esc(I18n.ui(name)) + "</html>");
                     c.setForeground(step > current ? FAINT : step == current ? TEXT : MUTED);
                     c.setBackground(s ? StudioWidgets.mix(PANEL, SELECT, 0.35) : PANEL);
                     StudioModel.Shot shot = model.shotFor(step);

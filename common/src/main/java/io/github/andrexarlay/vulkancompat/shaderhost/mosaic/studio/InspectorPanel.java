@@ -143,8 +143,8 @@ final class InspectorPanel extends Panels.Listening {
         }
         if (n == null) {
             content.add(title("Graph"));
-            content.add(text(model.doc.nodes.size() + " nodes, " + model.doc.functions.size() + " node functions, "
-                + model.doc.frames.size() + " frames.", MUTED));
+            content.add(text(I18n.ui(model.doc.nodes.size() + " nodes, " + model.doc.functions.size() + " node functions, "
+                + model.doc.frames.size() + " frames."), MUTED));
             if (StudioUi.settings.showHints) {
                 content.add(Box.createVerticalStrut(8));
                 content.add(text("Click a node (or Tab / Alt+arrows) to edit it. Enter focuses this panel.", MUTED));
@@ -961,7 +961,7 @@ final class InspectorPanel extends Panels.Listening {
         box.setAlignmentX(0);
         box.setMaximumSize(new Dimension(Integer.MAX_VALUE, box.getPreferredSize().height));
         content.add(box);
-        JPanel row = new JPanel(new GridLayout(0, 3, 4, 4));
+        JPanel row = new JPanel(new GridLayout(0, I18n.lang() == I18n.Lang.EN ? 3 : 2, 4, 4)); // longer words in other languages: two per row
         row.setOpaque(false);
         row.setAlignmentX(0);
         row.setMaximumSize(new Dimension(Integer.MAX_VALUE, 80));
