@@ -90,9 +90,9 @@ public final class MosaicTemplates {
         ALL.add(new Template("Voxel world", "Rendering", "Draws the world volume by itself: works with every renderer,"
             + " no ray tracing hardware needed.", chain("voxelRender")));
         ALL.add(new Template("Voxel path-traced GI", "Rendering", "Light bounces between blocks on top of the image.",
-            chain("pathTraceGI", "colorGrade")));
+            smoothed(chain("pathTraceGI", "colorGrade"))));
         ALL.add(new Template("Hybrid RT", "Rendering", "Classic image + hardware RT ambient occlusion and water"
-            + " reflections + voxel GI.", chain("pathTraceGI", "rtAmbientOcclusion", "rtReflections")));
+            + " reflections + voxel GI.", smoothed(chain("pathTraceGI", "rtAmbientOcclusion", "rtReflections"))));
         ALL.add(new Template("Renderer from scratch (voxel GI)", "Renderer", "A whole renderer of your own from render-pipeline nodes:"
             + " albedo, sun and moon with voxel shadows, block light, emission, one-bounce voxel GI accumulated over frames and"
             + " denoised (a-trous x3), tone map and Temporal AA. No ray tracing hardware needed.", renderer(true)));
@@ -378,6 +378,32 @@ public final class MosaicTemplates {
     }
 
     public static List<Template> all() { return List.copyOf(ALL); }
+
+    /** The chain's picture through a Buffer and Temporal AA before the output: noisy effects (path tracing) settle over frames. */
+    static String smoothed(String json) {
+        JsonObject root = com.google.gson.JsonParser.parseString(json).getAsJsonObject();
+        JsonArray nodes = root.getAsJsonArray("nodes");
+        for (var e : nodes) {
+            JsonObject out = e.getAsJsonObject();
+            if (!out.get("type").getAsString().equals("mosaic.output")) continue;
+            String prev = out.getAsJsonObject("inputs").get("color").getAsString();
+            int x = out.get("x").getAsInt();
+            JsonObject buf = node("frameBuf", "mosaic.pass", x, 0);
+            buf.addProperty("mask", "frame");
+            buf.addProperty("index", 1);
+            JsonObject bin = new JsonObject();
+            bin.addProperty("color", prev);
+            buf.add("inputs", bin);
+            JsonObject taa = node("taa", "mosaic.taa", x + 180, 0);
+            taa.addProperty("mask", "frame");
+            out.addProperty("x", x + 360);
+            out.getAsJsonObject("inputs").addProperty("color", "taa");
+            nodes.add(buf);
+            nodes.add(taa);
+            break;
+        }
+        return new GsonBuilder().setPrettyPrinting().disableHtmlEscaping().create().toJson(root);
+    }
 
     /** Sets inputs of one node of a template ("name", value, ...; a value is a number or a double[] for vectors). */
     static String tune(String json, String nodeId, Object... pairs) {
