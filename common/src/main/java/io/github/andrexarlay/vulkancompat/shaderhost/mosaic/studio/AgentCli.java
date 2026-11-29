@@ -90,8 +90,8 @@ public final class AgentCli {
         Reading
           mosaic types [filter]                      node types with their ports
           mosaic info <graph.json>                   nodes, wires, problems, cost
-          mosaic code <graph.json> [--slang]         the generated shader
-          mosaic compile <graph.json> [--slang]      compile check (errors on nodes)
+          mosaic code <graph.json> [--glsl]          the generated shader (Slang; --glsl: the legacy GLSL)
+          mosaic compile <graph.json> [--glsl]       compile check with slangc (errors on nodes; --glsl: legacy shaderc)
           mosaic templates                           ready graphs
           mosaic lint <graph.json>                   errors, warnings and hints with the node they sit on
           mosaic find <graph.json> <text>            nodes by id, type, label or buffer name
@@ -331,13 +331,14 @@ public final class AgentCli {
                 need(cmd.equals("compile") ? Need.COMPILE : Need.READ);
                 MosaicGraph.Analysis an = MosaicDocument.load(path(a, 1)).analyze();
                 if (!an.ok()) throw new IllegalStateException("graph has errors: " + an.firstError());
-                boolean slang = a.contains("--slang");
+                StudioUi.settings = settings;
+                boolean slang = !a.contains("--glsl") && (a.contains("--slang") || PreviewCompiler.slang()); // GLSL: legacy mode only
                 MosaicCodegen.Generated gen = MosaicCodegen.generate(an.graph(), MosaicCodegen.Options.DEFAULT, slang);
                 if (cmd.equals("code")) {
                     out.println(gen.source());
                     return 0;
                 }
-                MosaicShaderCheck.Result r = slang ? MosaicSlang.compile(gen, MosaicSlang.locate(settings.slangcPath)) : MosaicShaderCheck.compile(gen);
+                MosaicShaderCheck.Result r = PreviewCompiler.compile(gen);
                 if (json) out.println(GSON.toJson(Map.of("ok", r.ok(), "spirvBytes", r.spirvBytes(), "errors", r.errors())));
                 else if (r.ok()) out.println("compiles: " + r.spirvBytes() + " B SPIR-V");
                 else for (MosaicShaderCheck.Error e : r.errors()) out.println("error (" + e.where() + "): " + e.message());
@@ -950,6 +951,7 @@ public final class AgentCli {
         if (nodeId != null && g.multiPass()) throw new IllegalArgumentException("--node works on one-pass graphs (this one has Buffer passes)");
         int frames = Integer.parseInt(opt(a, "--frames", "24"));
         var plan = g.multiPass() ? io.github.andrexarlay.vulkancompat.shaderhost.mosaic.MosaicPasses.plan(g) : null;
+        StudioUi.settings = settings;
         List<GpuPreview.PassRun> runs = runsOf(json, nodeId);
         PreviewWorld.View view = viewOf(graphFile, g, a);
         try (GpuPreview gpu = gpuFor(a)) {
@@ -974,7 +976,7 @@ public final class AgentCli {
                 }
             }
             write(png, img);
-            out.println("rendered " + png + (nodeId == null ? "" : " (output of node " + nodeId + ")") + "  " + gpu.worldWidth + "x"
+            out.println("rendered " + png + (nodeId == null ? "" : " (output of node " + nodeId + ")") + "  " + PreviewCompiler.language() + ", " + gpu.worldWidth + "x"
                 + gpu.worldHeight + ", " + runs.size() + " passes, " + frames + " frames, " + ms + " ms/frame on " + gpu.deviceName + ", "
                 + PreviewWorld.originOf(view.world())
                 + (PreviewWorld.blocksOf(view.world()) != null ? " (" + PreviewWorld.blocksOf(view.world()).names().size() + " kinds of blocks)" : ""));
@@ -991,7 +993,7 @@ public final class AgentCli {
         List<GpuPreview.PassRun> runs = new ArrayList<>();
         if (nodeId != null) {
             if (g.nodes().stream().noneMatch(n -> n.id().equals(nodeId))) throw new IllegalArgumentException("no node " + nodeId);
-            MosaicShaderCheck.Result r = MosaicShaderCheck.compile(MosaicCodegen.generate(g, new MosaicCodegen.Options(nodeId, false, true, true), false));
+            MosaicShaderCheck.Result r = PreviewCompiler.compile(g, new MosaicCodegen.Options(nodeId, false, true, true));
             if (!r.ok()) throw new IllegalArgumentException("node " + nodeId + " does not compile: " + r.errors());
             runs.add(new GpuPreview.PassRun(r.spirv(), 1, -1));
             return runs;
@@ -1000,8 +1002,9 @@ public final class AgentCli {
         List<String> jsons = new ArrayList<>();
         if (plan != null) for (var p : plan.all()) jsons.add(p.json());
         else jsons.add(json);
+        List<MosaicShaderCheck.Result> compiled = PreviewCompiler.compileAll(jsons.stream().map(MosaicGraph::parse).toList(), MosaicCodegen.Options.PREVIEW);
         for (int i = 0; i < jsons.size(); i++) {
-            MosaicShaderCheck.Result r = MosaicShaderCheck.compile(MosaicCodegen.generate(MosaicGraph.parse(jsons.get(i)), MosaicCodegen.Options.PREVIEW, false));
+            MosaicShaderCheck.Result r = compiled.get(i);
             if (!r.ok()) throw new IllegalArgumentException("pass " + i + " does not compile: " + r.errors());
             if (plan == null) runs.add(new GpuPreview.PassRun(r.spirv(), 1, -1));
             else {

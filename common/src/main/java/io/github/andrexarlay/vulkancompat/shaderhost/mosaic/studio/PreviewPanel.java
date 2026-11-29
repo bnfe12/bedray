@@ -93,8 +93,7 @@ final class PreviewPanel extends Panels.Listening {
         Thread t = new Thread(() -> {
             java.util.List<GpuPreview.PassRun> made = null;
             try {
-                var r = io.github.andrexarlay.vulkancompat.shaderhost.mosaic.MosaicShaderCheck.compile(io.github.andrexarlay.vulkancompat.shaderhost.mosaic
-                    .MosaicCodegen.generate(g, new io.github.andrexarlay.vulkancompat.shaderhost.mosaic.MosaicCodegen.Options(n.id, false, true, true), false));
+                var r = PreviewCompiler.compile(g, new io.github.andrexarlay.vulkancompat.shaderhost.mosaic.MosaicCodegen.Options(n.id, false, true, true));
                 if (r.ok()) made = java.util.List.of(new GpuPreview.PassRun(r.spirv(), 1, -1));
             } catch (Exception ignored) {
                 // no node picture
@@ -118,9 +117,8 @@ final class PreviewPanel extends Panels.Listening {
         try {
             String json = io.github.andrexarlay.vulkancompat.shaderhost.mosaic.MosaicTemplates.all().stream()
                 .filter(t -> t.name().equals("Pass-through")).findFirst().orElseThrow().json();
-            var r = io.github.andrexarlay.vulkancompat.shaderhost.mosaic.MosaicShaderCheck.compile(io.github.andrexarlay.vulkancompat.shaderhost.mosaic
-                .MosaicCodegen.generate(io.github.andrexarlay.vulkancompat.shaderhost.mosaic.MosaicGraph.parse(json),
-                    io.github.andrexarlay.vulkancompat.shaderhost.mosaic.MosaicCodegen.Options.PREVIEW, false));
+            var r = PreviewCompiler.compile(io.github.andrexarlay.vulkancompat.shaderhost.mosaic.MosaicGraph.parse(json),
+                    io.github.andrexarlay.vulkancompat.shaderhost.mosaic.MosaicCodegen.Options.PREVIEW);
             passThrough = r.ok() ? java.util.List.of(new GpuPreview.PassRun(r.spirv(), 1, -1)) : null;
         } catch (Exception e) {
             passThrough = null;

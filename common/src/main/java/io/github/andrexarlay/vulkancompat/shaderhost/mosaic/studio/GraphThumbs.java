@@ -93,7 +93,7 @@ final class GraphThumbs {
             if (plan != null) for (var p : plan.all()) jsons.add(p.json());
             else jsons.add(json);
             for (int i = 0; i < jsons.size(); i++) {
-                MosaicShaderCheck.Result r = MosaicShaderCheck.compile(MosaicCodegen.generate(MosaicGraph.parse(jsons.get(i)), MosaicCodegen.Options.PREVIEW, false));
+                MosaicShaderCheck.Result r = PreviewCompiler.compile(MosaicGraph.parse(jsons.get(i)), MosaicCodegen.Options.PREVIEW);
                 if (!r.ok()) return null;
                 if (plan == null) runs.add(new GpuPreview.PassRun(r.spirv(), 1, -1));
                 else {

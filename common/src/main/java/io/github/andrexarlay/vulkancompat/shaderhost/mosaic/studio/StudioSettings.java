@@ -124,6 +124,19 @@ public final class StudioSettings {
     public boolean rightDragPans = true;
     public boolean keyboardHints = true; // focus ring around the keyboard node, key names in tooltips
     public SlangCompiler slangCompiler = SlangCompiler.STUDIO;
+
+    /** What Studio's preview compiles graphs as: Slang (Vulkan, what the game runs) or the legacy GLSL path. */
+    public enum PreviewShaders {
+        SLANG("Slang (Vulkan, like the game)"), GLSL_LEGACY("GLSL (legacy mode)");
+
+        public final String label;
+
+        PreviewShaders(String label) { this.label = label; }
+
+        @Override public String toString() { return label; }
+    }
+
+    public PreviewShaders previewShaders = PreviewShaders.SLANG;
     /** Action id -> key strokes (Swing syntax, e.g. "ctrl shift Z"); missing actions keep their defaults. */
     public java.util.Map<String, java.util.List<String>> keys = new java.util.LinkedHashMap<>();
     /** Command that starts Minecraft with Bedray (for example a Prism Launcher --launch call); empty = ask. */
@@ -312,6 +325,7 @@ public final class StudioSettings {
         gridStep = Math.clamp(gridStep, 8, 64);
         if (wheel == null) wheel = WheelMode.ZOOM;
         if (slangCompiler == null) slangCompiler = SlangCompiler.STUDIO;
+        if (previewShaders == null) previewShaders = PreviewShaders.SLANG;
         if (openTabs == null) openTabs = new java.util.ArrayList<>();
         if (agent == null) agent = new Agent();
         zoomSpeed = Math.clamp(zoomSpeed, 3, 40);

@@ -85,7 +85,7 @@ public final class MosaicSlang {
             Path src = dir.resolve("mosaic.generated.slang"), out = dir.resolve("mosaic.spv");
             Files.writeString(src, gen.source(), StandardCharsets.UTF_8);
             ProcessBuilder pb = new ProcessBuilder(slangc.toString(), src.toString(), "-target", "spirv", "-profile", "cs_6_5",
-                "-entry", "main", "-emit-spirv-directly", "-matrix-layout-column-major", "-o", out.toString());
+                "-entry", "main", "-emit-spirv-directly", "-matrix-layout-column-major", "-O3", "-o", out.toString());
             pb.redirectErrorStream(true);
             Process p = pb.start();
             String log = new String(p.getInputStream().readAllBytes(), StandardCharsets.UTF_8);

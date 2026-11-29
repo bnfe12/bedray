@@ -1169,7 +1169,7 @@ final class StudioApp {
             statusMid.setForeground(ms.startsWith("Could not") ? BAD : noGame ? WARN : OK);
         } else if (model.compile != null && model.generated != null) {
             statusMid.setText(model.compile.ok() ? (settings.detailedStatus ? "compiles: " + model.compile.spirvBytes() + " B SPIR-V, " + model.compile.micros() / 1000 + " ms"
-                : "Compiled  ·  " + Math.max(1, model.compile.spirvBytes() / 1024) + " KB") : "Compile error: " + model.compile.errors().get(0).where());
+                : PreviewCompiler.language() + "  ·  " + Math.max(1, model.compile.spirvBytes() / 1024) + " KB") : "Compile error: " + model.compile.errors().get(0).where());
             statusMid.setToolTipText(model.compile.ok() ? model.compile.spirvBytes() + " B SPIR-V, compiled in " + model.compile.micros() / 1000 + " ms" : null);
             statusMid.setForeground(model.compile.ok() ? OK : BAD);
         }

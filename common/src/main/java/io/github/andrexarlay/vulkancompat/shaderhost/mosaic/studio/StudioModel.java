@@ -129,12 +129,12 @@ final class StudioModel {
                 try {
                     plan = io.github.andrexarlay.vulkancompat.shaderhost.mosaic.MosaicPasses.plan(g);
                     MosaicGraph last = MosaicGraph.analyze(plan.last().json()).graph();
-                    generated = last == null ? null : MosaicCodegen.generate(last, MosaicCodegen.Options.DEFAULT, false); // shown in Code
+                    generated = last == null ? null : PreviewCompiler.generate(last, MosaicCodegen.Options.DEFAULT); // shown in Code
                 } catch (IllegalArgumentException e) {
                     planError = e.getMessage();
                     generated = null;
                 }
-            } else generated = analysis.ok() ? MosaicCodegen.generate(g, MosaicCodegen.Options.DEFAULT, false) : null;
+            } else generated = analysis.ok() ? PreviewCompiler.generate(g, MosaicCodegen.Options.DEFAULT) : null;
         }
     }
 
@@ -1032,11 +1032,17 @@ final class StudioModel {
 
                 @Override protected MosaicShaderCheck.Result doInBackground() {
                     MosaicShaderCheck.Result last = null;
+                    List<MosaicGraph> graphs = new ArrayList<>();
                     for (var p : pl.all()) {
                         MosaicGraph pg = MosaicGraph.analyze(p.json()).graph();
                         if (pg == null) return new MosaicShaderCheck.Result(false, 0, 0,
                             List.of(new MosaicShaderCheck.Error(0, "pass " + p.name() + " is not a valid graph", null, null, 0)), "");
-                        MosaicShaderCheck.Result r = MosaicShaderCheck.compile(MosaicCodegen.generate(pg, MosaicCodegen.Options.PREVIEW, false));
+                        graphs.add(pg);
+                    }
+                    List<MosaicShaderCheck.Result> all = PreviewCompiler.compileAll(graphs, MosaicCodegen.Options.PREVIEW);
+                    for (int i = 0; i < all.size(); i++) {
+                        var p = pl.all().get(i);
+                        MosaicShaderCheck.Result r = all.get(i);
                         if (!r.ok()) return r;
                         runs.add(new GpuPreview.PassRun(r.spirv(), p.scale(), p.name() == null ? -1 : pl.bindings().get(p.name()),
                             pl.after().contains(p)));
@@ -1074,7 +1080,7 @@ final class StudioModel {
         compiling = true;
         fire();
         worker = new SwingWorker<>() {
-            @Override protected MosaicShaderCheck.Result doInBackground() { return MosaicShaderCheck.compile(g); }
+            @Override protected MosaicShaderCheck.Result doInBackground() { return PreviewCompiler.compile(g); }
 
             @Override protected void done() {
                 if (isCancelled()) return;
@@ -1101,7 +1107,7 @@ final class StudioModel {
         MosaicGraph graph = analysis.graph();
         if (graph == null || !graph.needsRay() && !generated.source().contains("mosaicTrace(") && !generated.source().contains("mosaicShadow(")) return;
         Thread t = new Thread(() -> {
-            MosaicShaderCheck.Result r = MosaicShaderCheck.compile(MosaicCodegen.generate(graph, MosaicCodegen.Options.PREVIEW, false));
+            MosaicShaderCheck.Result r = PreviewCompiler.compile(graph, MosaicCodegen.Options.PREVIEW);
             if (r.ok()) javax.swing.SwingUtilities.invokeLater(() -> {
                 if (analysis.graph() != graph) return;
                 passRuns = List.of(new GpuPreview.PassRun(r.spirv(), 1, -1));

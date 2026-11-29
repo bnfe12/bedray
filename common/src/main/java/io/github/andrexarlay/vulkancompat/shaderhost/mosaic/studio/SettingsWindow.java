@@ -638,6 +638,7 @@ final class SettingsWindow extends Dock.StudioWindow {
     }
 
     private void compiler(Form f) {
+        f.row("Preview shaders", combo(StudioSettings.PreviewShaders.values(), draft.previewShaders, v -> draft.previewShaders = v));
         f.row("Slang compiles", combo(StudioSettings.SlangCompiler.values(), draft.slangCompiler, v -> draft.slangCompiler = v));
         JTextField slangc = field(draft.slangcPath == null ? "" : draft.slangcPath);
         slangc.getDocument().addDocumentListener(new javax.swing.event.DocumentListener() {
